@@ -1,0 +1,9 @@
+ros2 run camera_ros camera_node --ros-args --param camera:=1 -r __ns:=/left --param frame_id:=narrow_stereo/left
+
+ros2 run camera_ros camera_node --ros-args --param camera:=0 -r __ns:=/right --param frame_id:=narrow_stereo/right
+
+ros2 run stereo_image_proc disparity_node --ros-args -r /left/image_rect:=/left/camera/image_raw -r /right/image_rect:=/right/camera/image_raw -r /left/camera_info:=/left/camera/camera_info -r  /right/camera_info:=/right/camera/camera_info -p approximate_sync:=true -p approximate_sync_tolerance_second:=0.3
+
+ros2 run stereo_image_proc point_cloud_node --ros-args -r left/image_rect_color:=/left/camera/image_raw -r left/camera_info:=/left/camera/camera_info -r right/camera_info:=/right/camera/camera_info -p approximate_sync:=true -p approximate_sync_tolerance_second:=0.3
+
+ros2 run image_view disparity_view --ros-args --remap image:=/disparityr

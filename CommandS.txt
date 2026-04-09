@@ -1,0 +1,84 @@
+ROS SETUP
+
+
+source /opt/ros/jazzy/setup.bash
+
+
+
+DISPARITY MAP
+
+
+ros2 run stereo_image_proc disparity_node --ros-args -r /left/image_rect:=/left/camera/image_raw -r /right/image_rect:=/right/camera/image_raw -r /left/camera_info:=/left/camera/camera_info -r  /right/camera_info:=/right/camera/camera_info -p approximate_sync:=true -p approximate_sync_tolerance_second:=0.3
+
+
+
+ros2 run image_view disparity_view --ros-args --remap image:=/disparity
+sour
+
+ros2 run rqt_reconfigure rqt_reconfigure
+
+
+CAMERA
+
+
+source camera_ws/install/setup.bash 
+
+
+ros2 run camera_ros camera_node --ros-args --param camera:=0 -r __ns:=/right --param frame_id:=narrow_stereo/right
+
+ros2 run camera_ros camera_node --ros-args --param camera:=1 -r __ns:=/left --param frame_id:=narrow_stereo/left
+
+
+python3 basic_image_subscriber.py 
+
+
+USEFUL COMMAND 
+rviz- opens visualize
+ ros2 topic list - list camera
+ 
+ 
+ YOLO
+ website
+ 
+ 
+ https://www.ejtech.io/learn/yolo-on-raspberry-pi
+ 
+ Ask qeestions about the model
+ 
+ 
+ 
+ 
+ 
+ ros2 daemon start
+ 
+  docker run -it --rm --network host yolo_ros 
+
+ sudo apt install ros-humble-rmw-cyclonedds_cpp
+
+
+  export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
+ ros2 launch yolo_bringup yolo.launch.py input_image_topic:=/left/camera/image_raw device:=cpu imgsz_height:=600 imgsz_width:=800 use_debug:=True model:=yolov8n.pt
+ 
+ also source yolo_msg
+  
+  
+ros2 topic echo /left/camera/camera_info
+
+
+ In the end
+ 
+ The subscriber: 
+dataSub.py
+
+
+Publisher and Calculator:
+image_sub_sync.py
+
+Just calculatio:
+basic_subscirber_py
+
+Mavros 
+
+
+sudo chmod 777 /dev/ttyACM0
+ros2 run mavros mavros_node --ros-args --param fcu_url:/dev/ttyACM0:5760

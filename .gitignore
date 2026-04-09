@@ -1,0 +1,49 @@
+# Colcon build artifacts
+build/
+install/
+log/
+.colcon_args
+
+# Python
+venv/
+venv_name/
+__pycache__/
+*.pyc
+
+# ML models
+*.pt
+
+# Camera calibration data
+calibrationdata/
+calibrationdata-latest/
+calibrationdata*.tar.gz
+
+# ROS bag recordings
+bags/
+*.db3
+*.yaml
+
+# Backups / archives
+*.zip
+
+# Logs
+*.log
+ros_startup.log
+left_camera.log
+left_camera_cron.log
+
+# System / personal
+.cache/
+snap/
+Downloads/
+Desktop/
+Documents/
+Music/
+Pictures/
+Public/
+Templates/
+Videos/
+
+# Misc
+*.pdf
+*.gv

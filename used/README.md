@@ -1,0 +1,27 @@
+# catabot-7 Project Log
+
+This folder tracks all work done on this robot — one file per day.
+Each file is named YYYY-MM-DD.md and contains software changes, hardware work, and notes for that day.
+
+## Index
+
+| Date | Summary |
+|------|---------|
+| [2025-07-20](2025-07-20.md) | Project start — ROS2 workspace initialized |
+| [2025-08-06](2025-08-06.md) | camera_ros C++ driver added to workspace |
+| [2025-08-12](2025-08-12.md) | yolo_ros integrated into camera_ws |
+| [2025-08-13](2025-08-13.md) | Workspaces built; ros2_yolo_msg_ws compiled |
+| [2025-08-18](2025-08-18.md) | yoloImage.py — YOLO + camera visualization |
+| [2025-08-19](2025-08-19.md) | dispariyt_cam.py — disparity visualization |
+| [2025-08-20](2025-08-20.md) | basic_image_subscriber.py — early fusion draft |
+| [2025-08-25](2025-08-25.md) | startup.sh — early boot script |
+| [2025-10-10](2025-10-10.md) | cameraStart.py, start_camera_nodes.sh, geographiclib install |
+| [2025-10-17](2025-10-17.md) | CommandS.txt — reference command list |
+| [2025-11-19](2025-11-19.md) | RightCameraRun.sh, RightCameraScript.sh |
+| [2025-11-20](2025-11-20.md) | start_camera.sh |
+| [2026-02-26](2026-02-26.md) | commands.txt updated |
+| [2026-03-25](2026-03-25.md) | fastdds_udp.xml — UDP-only DDS config for Pi |
+| [2026-03-26](2026-03-26.md) | Major update: image_sub_sync.py, mavlink_gps_node.py, start_ros.sh, dataSub.py |
+| [2026-03-31](2026-03-31.md) | view_cameras.sh |
+| [2026-04-08](2026-04-08.md) | Camera focus tuned via rviz2; camera mount sanded |
+| [2026-04-09](2026-04-09.md) | Autonomous water robot plan; project log created |

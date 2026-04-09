@@ -1,0 +1,6 @@
+source /opt/ros/jazzy/setup.bash
+
+source camera_ws/install/setup.bash 
+
+
+ros2 run camera_ros camera_node --ros-args --param camera:=0 -r __ns:=/right --param frame_id:=narrow_stereo/right

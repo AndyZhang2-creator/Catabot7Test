@@ -1,0 +1,3 @@
+<description>A minimal image publisher and subscriber node that uses OpenCV</description>
+<maintainer email="andy.li.zh2010@gmail.com">automaticaddison</maintainer>
+<license>Apache License 2.0</license>
