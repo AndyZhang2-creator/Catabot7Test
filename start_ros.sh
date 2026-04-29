@@ -17,13 +17,13 @@ sleep 1
 tmux new-session -d -s $SESSION -n "Left Camera" bash
 
 # Left camera (auto-restart on crash, waits for device before retrying)
-tmux send-keys -t $SESSION:"Left Camera" "export FASTRTPS_DEFAULT_PROFILES_FILE=/home/catabot-7/fastdds_udp.xml && source /opt/ros/jazzy/setup.bash && source camera_ws/install/setup.bash && while true; do while [ ! -e /dev/video2 ] && [ ! -e /dev/video1 ]; do echo '[left camera] waiting for device...'; sleep 2; done; ros2 run camera_ros camera_node --ros-args --param camera:=1 -r __ns:=/left --param frame_id:=narrow_stereo/left; echo '[left camera] restarting in 5s...'; sleep 5; done" Enter
+tmux send-keys -t $SESSION:"Left Camera" "export FASTRTPS_DEFAULT_PROFILES_FILE=/home/catabot-7/fastdds_udp.xml && source /opt/ros/jazzy/setup.bash && source camera_ws/install/setup.bash && while true; do while [ ! -e /dev/video29 ]; do echo '[left camera] waiting for device...'; sleep 2; done; ros2 run camera_ros camera_node --ros-args --param camera:=1 -r __ns:=/left --param frame_id:=narrow_stereo/left; echo '[left camera] restarting in 5s...'; sleep 5; done" Enter
 
 sleep 2
 
 # Right camera (auto-restart on crash, waits for device before retrying)
 tmux new-window -t $SESSION -n "Right Camera" bash
-tmux send-keys -t $SESSION:"Right Camera" "export FASTRTPS_DEFAULT_PROFILES_FILE=/home/catabot-7/fastdds_udp.xml && source /opt/ros/jazzy/setup.bash && source camera_ws/install/setup.bash && while true; do pkill -f 'camera:=0' 2>/dev/null; sleep 1; while [ ! -e /dev/video0 ]; do echo '[right camera] waiting for device...'; sleep 2; done; ros2 run camera_ros camera_node --ros-args --param camera:=0 -r __ns:=/right --param frame_id:=narrow_stereo/right; echo '[right camera] restarting in 5s...'; sleep 5; done" Enter
+tmux send-keys -t $SESSION:"Right Camera" "export FASTRTPS_DEFAULT_PROFILES_FILE=/home/catabot-7/fastdds_udp.xml && source /opt/ros/jazzy/setup.bash && source camera_ws/install/setup.bash && while true; do pkill -f 'camera:=0' 2>/dev/null; sleep 1; while [ ! -e /dev/video20 ]; do echo '[right camera] waiting for device...'; sleep 2; done; ros2 run camera_ros camera_node --ros-args --param camera:=0 -r __ns:=/right --param frame_id:=narrow_stereo/right; echo '[right camera] restarting in 5s...'; sleep 5; done" Enter
 
 sleep 8
 
@@ -55,3 +55,19 @@ sleep 2
 # Radio forwarding starts automatically when /dev/ttyUSB0 is plugged in
 tmux new-window -t $SESSION -n "MAVLink GPS" bash
 tmux send-keys -t $SESSION:"MAVLink GPS" "export FASTRTPS_DEFAULT_PROFILES_FILE=/home/catabot-7/fastdds_udp.xml && source /opt/ros/jazzy/setup.bash && source camera_ws/install/setup.bash && while true; do python3 /home/catabot-7/mavlink_gps_node.py; echo '[mavlink gps] restarting in 5s...'; sleep 5; done" Enter
+
+sleep 2
+
+# Camera watchdog — kills stuck camera nodes so the restart loop above revives them
+tmux new-window -t $SESSION -n "Cam Watchdog" bash
+tmux send-keys -t $SESSION:"Cam Watchdog" "export FASTRTPS_DEFAULT_PROFILES_FILE=/home/catabot-7/fastdds_udp.xml && source /opt/ros/jazzy/setup.bash && source ~/camera_ws/install/setup.bash && while true; do python3 /home/catabot-7/camera_watchdog.py; echo '[watchdog] restarting in 5s...'; sleep 5; done" Enter
+
+sleep 2
+
+# Bag Manager — record/play bags via ROS 2 services
+# ros2 service call /bag/record/start std_srvs/srv/Trigger
+# ros2 service call /bag/record/stop  std_srvs/srv/Trigger
+# ros2 service call /bag/play/start   std_srvs/srv/Trigger
+# ros2 service call /bag/play/stop    std_srvs/srv/Trigger
+tmux new-window -t $SESSION -n "Bag Manager" bash
+tmux send-keys -t $SESSION:"Bag Manager" "export FASTRTPS_DEFAULT_PROFILES_FILE=/home/catabot-7/fastdds_udp.xml && source /opt/ros/jazzy/setup.bash && source /home/catabot-7/camera_ws/install/setup.bash && source /home/catabot-7/ros2_yolo_msg_ws/install/setup.bash && while true; do python3 /home/catabot-7/bag_manager.py; echo '[bag manager] restarting in 5s...'; sleep 5; done" Enter

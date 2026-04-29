@@ -1,9 +1,132 @@
+# catabot-7 Command Reference
+# Last updated: 2026-04-29
+
+# ── Environment Setup ──────────────────────────────────────────────────────────
+# Always run before any ROS 2 command:
+export FASTRTPS_DEFAULT_PROFILES_FILE=/home/catabot-7/fastdds_udp.xml
+source /opt/ros/jazzy/setup.bash
+source ~/camera_ws/install/setup.bash
+
+# ── System Startup ─────────────────────────────────────────────────────────────
+# Full system (runs automatically at boot via crontab):
+~/start_ros.sh
+
+# Attach to running session:
+tmux attach -t ros2
+
+# tmux windows: Left Camera | Right Camera | Disparity Node | Point Cloud Node |
+#               YOLO | Image Sync | MAVLink GPS | Cam Watchdog | Bag Manager
+
+# ── Camera Nodes ───────────────────────────────────────────────────────────────
+# Left camera (device /dev/video29):
 ros2 run camera_ros camera_node --ros-args --param camera:=1 -r __ns:=/left --param frame_id:=narrow_stereo/left
 
+# Right camera (device /dev/video20):
 ros2 run camera_ros camera_node --ros-args --param camera:=0 -r __ns:=/right --param frame_id:=narrow_stereo/right
 
-ros2 run stereo_image_proc disparity_node --ros-args -r /left/image_rect:=/left/camera/image_raw -r /right/image_rect:=/right/camera/image_raw -r /left/camera_info:=/left/camera/camera_info -r  /right/camera_info:=/right/camera/camera_info -p approximate_sync:=true -p approximate_sync_tolerance_second:=0.3
+# ── Stereo Processing ──────────────────────────────────────────────────────────
+ros2 run stereo_image_proc disparity_node --ros-args \
+  -r /left/image_rect:=/left/camera/image_raw \
+  -r /right/image_rect:=/right/camera/image_raw \
+  -r /left/camera_info:=/left/camera/camera_info \
+  -r /right/camera_info:=/right/camera/camera_info \
+  -p approximate_sync:=true -p approximate_sync_tolerance_second:=0.3
 
-ros2 run stereo_image_proc point_cloud_node --ros-args -r left/image_rect_color:=/left/camera/image_raw -r left/camera_info:=/left/camera/camera_info -r right/camera_info:=/right/camera/camera_info -p approximate_sync:=true -p approximate_sync_tolerance_second:=0.3
+ros2 run stereo_image_proc point_cloud_node --ros-args \
+  -r left/image_rect_color:=/left/camera/image_raw \
+  -r left/camera_info:=/left/camera/camera_info \
+  -r right/camera_info:=/right/camera/camera_info \
+  -p approximate_sync:=true -p approximate_sync_tolerance_second:=0.3
 
-ros2 run image_view disparity_view --ros-args --remap image:=/disparityr
+# ── YOLO (Docker) ──────────────────────────────────────────────────────────────
+docker run --rm --network host \
+  -e FASTRTPS_DEFAULT_PROFILES_FILE=/fastdds_udp.xml \
+  -v /home/catabot-7/fastdds_udp.xml:/fastdds_udp.xml \
+  yolo_ros bash -c 'source /opt/ros/humble/setup.bash && source /root/ros2_ws/install/setup.bash && \
+  ros2 launch yolo_bringup yolo.launch.py input_image_topic:=/left/camera/image_raw device:=cpu \
+  imgsz_height:=416 imgsz_width:=416 use_debug:=False model:=yolov8n.pt'
+
+# ── Topic Inspection ───────────────────────────────────────────────────────────
+ros2 topic list
+ros2 topic hz /left/camera/image_raw
+ros2 topic hz /right/camera/image_raw
+ros2 topic echo /bag/status
+ros2 topic echo /mavlink/gps
+ros2 topic echo /output/vec
+
+# ── Camera Watchdog ────────────────────────────────────────────────────────────
+# Runs automatically in tmux "Cam Watchdog" window.
+# Kills stuck camera nodes (no frames for 15s) so the restart loop revives them.
+# To run manually:
+python3 ~/camera_watchdog.py
+
+# ── RViz ───────────────────────────────────────────────────────────────────────
+# Open RViz with catabot layout (left cam, right cam, disparity):
+export FASTRTPS_DEFAULT_PROFILES_FILE=/home/catabot-7/fastdds_udp.xml
+source /opt/ros/jazzy/setup.bash
+rviz2 -d ~/catabot.rviz
+
+# ── Bag Recording ──────────────────────────────────────────────────────────────
+# IMPORTANT: FASTRTPS must NOT be set when recording — causes 0 messages if set.
+# bag_manager.py handles this automatically by stripping FASTRTPS before spawning recorder.
+
+# Start/stop recording via service:
+ros2 service call /bag/record/start std_srvs/srv/Trigger
+ros2 service call /bag/record/stop  std_srvs/srv/Trigger
+
+# Bags saved to: ~/bags/YYYYMMDD_HHMMSS/
+
+# ── Bag Playback in RViz ───────────────────────────────────────────────────────
+# Play most recent bag (re-publishes all topics — RViz sees it as live robot):
+ros2 service call /bag/play/start std_srvs/srv/Trigger
+
+# Play a specific bag:
+ros2 param set /bag_manager play_bag ~/bags/20260416_165931
+ros2 service call /bag/play/start std_srvs/srv/Trigger
+
+# Stop playback:
+ros2 service call /bag/play/stop std_srvs/srv/Trigger
+
+# Check bag manager status:
+ros2 topic echo /bag/status
+
+# ── Bag Utilities ──────────────────────────────────────────────────────────────
+# List all bags:
+ls -lh ~/bags/
+
+# Inspect a bag (message counts, topics, duration):
+export FASTRTPS_DEFAULT_PROFILES_FILE=/home/catabot-7/fastdds_udp.xml
+source /opt/ros/jazzy/setup.bash
+ros2 bag info ~/bags/<bag_name>
+
+# Export bag to MP4 video (H.264, plays in any player):
+source /opt/ros/jazzy/setup.bash && source ~/camera_ws/install/setup.bash
+python3 ~/view_bag_direct.py --save                    # most recent bag
+python3 ~/view_bag_direct.py ~/bags/<bag_name> --save  # specific bag
+# Output: ~/bags/<bag_name>.mp4
+
+# Copy MP4 off the Pi:
+scp catabot-7@<pi-ip>:~/bags/<bag_name>.mp4 ~/Desktop/
+
+# ── Build ──────────────────────────────────────────────────────────────────────
+cd ~/camera_ws && colcon build --symlink-install
+cd ~/camera_ws && colcon build --packages-select camera_ros
+cd ~/ros2_yolo_msg_ws && colcon build
+
+# ── Diagnostics ────────────────────────────────────────────────────────────────
+# Check camera processes:
+pgrep -a camera_node
+
+# Check which processes own camera devices:
+fuser /dev/video20 /dev/video29
+
+# Kill stuck camera nodes (watchdog does this automatically):
+pkill -f 'camera:=1'   # left camera
+pkill -f 'camera:=0'   # right camera
+
+# Check swap:
+free -h
+swapon --show
+
+# Check CPU/memory:
+htop

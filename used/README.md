@@ -25,3 +25,5 @@ Each file is named YYYY-MM-DD.md and contains software changes, hardware work, a
 | [2026-03-31](2026-03-31.md) | view_cameras.sh |
 | [2026-04-08](2026-04-08.md) | Camera focus tuned via rviz2; camera mount sanded |
 | [2026-04-09](2026-04-09.md) | Autonomous water robot plan; project log created |
+| [2026-04-16](2026-04-16.md) | Git setup, camera device fix, bag recorder/player/viewer nodes, OOM/crash diagnosis, swap 1GB→4GB, bag→MP4 export |
+| [2026-04-29](2026-04-29.md) | Camera watchdog, bag manager node, RViz integration (`catabot.rviz`), MP4 export fix (H.264 via ffmpeg) |
