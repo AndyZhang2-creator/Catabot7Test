@@ -31,8 +31,10 @@ QOS_YAML = str(Path.home() / 'bag_qos.yaml')
 FASTRTPS = str(Path.home() / 'fastdds_udp.xml')
 
 TOPICS = [
-    '/left/camera/image_raw',
-    '/right/camera/image_raw',
+    '/left/camera/image_raw/compressed',
+    '/right/camera/image_raw/compressed',
+    '/left/camera/camera_info',
+    '/right/camera/camera_info',
     '/disparity',
     '/yolo/detections',
     '/mavlink/gps',
@@ -56,6 +58,7 @@ class BagManager(Node):
 
         self._rec_proc  = None
         self._play_proc = None
+        self._republish_procs = []
         self._rec_path  = None
         self._play_path = None
 
@@ -143,6 +146,17 @@ class BagManager(Node):
             ['ros2', 'bag', 'play', '--loop', str(bag)], env=PLAY_ENV)
         self._play_path = str(bag)
 
+        # Decompress /left|/right /image_raw/compressed → /image_raw so RViz works.
+        # Bags now store compressed images to save space; live consumers expect raw.
+        for side in ('left', 'right'):
+            self._republish_procs.append(subprocess.Popen(
+                ['ros2', 'run', 'image_transport', 'republish',
+                 'compressed', 'raw',
+                 '--ros-args',
+                 '-r', f'in/compressed:=/{side}/camera/image_raw/compressed',
+                 '-r', f'out:=/{side}/camera/image_raw'],
+                env=PLAY_ENV))
+
         res.success = True
         res.message = f'Playing → {bag.name}'
         self.get_logger().info(res.message)
@@ -155,6 +169,9 @@ class BagManager(Node):
 
         self._kill(self._play_proc)
         self._play_proc = None
+        for p in self._republish_procs:
+            self._kill(p)
+        self._republish_procs = []
         res.success = True
         res.message = 'Playback stopped'
         self.get_logger().info(res.message)
@@ -184,6 +201,8 @@ class BagManager(Node):
     def destroy_node(self):
         self._kill(self._rec_proc)
         self._kill(self._play_proc)
+        for p in self._republish_procs:
+            self._kill(p)
         super().destroy_node()
 
 

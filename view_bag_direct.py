@@ -56,7 +56,7 @@ def open_reader(bag_path):
 def process_bag(bag_path, save=False):
     try:
         from rclpy.serialization import deserialize_message
-        from sensor_msgs.msg import Image
+        from sensor_msgs.msg import Image, CompressedImage
     except ImportError as e:
         print(f'Import error: {e}')
         print('Make sure ROS2 is sourced: source /opt/ros/jazzy/setup.bash')
@@ -66,7 +66,14 @@ def process_bag(bag_path, save=False):
     topic_types = {t.name: t.type for t in reader.get_all_topics_and_types()}
     print(f'Topics in bag: {list(topic_types.keys())}')
 
-    if '/left/camera/image_raw' not in topic_types:
+    # Prefer compressed if available (smaller, modern bags), fall back to raw
+    if '/left/camera/image_raw/compressed' in topic_types:
+        target_topic = '/left/camera/image_raw/compressed'
+        is_compressed = True
+    elif '/left/camera/image_raw' in topic_types:
+        target_topic = '/left/camera/image_raw'
+        is_compressed = False
+    else:
         print('No camera images found in this bag.')
         sys.exit(1)
 
@@ -82,10 +89,15 @@ def process_bag(bag_path, save=False):
 
     while reader.has_next():
         topic, data, stamp = reader.read_next()
-        if topic != '/left/camera/image_raw':
+        if topic != target_topic:
             continue
 
-        img = decode_image(deserialize_message(data, Image))
+        if is_compressed:
+            msg = deserialize_message(data, CompressedImage)
+            img = cv2.imdecode(np.frombuffer(msg.data, dtype=np.uint8),
+                               cv2.IMREAD_COLOR)
+        else:
+            img = decode_image(deserialize_message(data, Image))
         frame_count += 1
         cv2.putText(img, f'Frame {frame_count}', (10, 30),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 0), 2)
