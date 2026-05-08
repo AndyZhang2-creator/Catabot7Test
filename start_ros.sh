@@ -52,8 +52,9 @@ tmux send-keys -t $SESSION:"Image Sync" "export FASTRTPS_DEFAULT_PROFILES_FILE=/
 sleep 2
 
 # MAVROS — full MAVLink integration with Pixhawk; forwards to /dev/ttyUSB0 (radio) for Mission Planner
+# Wrapped in 'sg dialout' so MAVROS has serial port access regardless of how groups are inherited
 tmux new-window -t $SESSION -n "MAVROS" bash
-tmux send-keys -t $SESSION:"MAVROS" "while true; do bash /home/catabot-7/start_mavros.sh; echo '[mavros] restarting in 5s...'; sleep 5; done" Enter
+tmux send-keys -t $SESSION:"MAVROS" "sg dialout -c 'while true; do bash /home/catabot-7/start_mavros.sh; echo \"[mavros] restarting in 5s...\"; sleep 5; done'" Enter
 
 sleep 5
 
