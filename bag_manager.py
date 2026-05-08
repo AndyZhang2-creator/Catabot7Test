@@ -90,9 +90,12 @@ class BagManager(Node):
             self._play_proc = None
 
         bag = BAGS_DIR / datetime.now().strftime('%Y%m%d_%H%M%S')
+        # Record explicit topics + every /mavros/* topic via regex
+        pattern = '^(' + '|'.join(t for t in TOPICS) + r'|/mavros/.*)$'
         self._rec_proc = subprocess.Popen(
             ['ros2', 'bag', 'record', '-o', str(bag),
-             '--qos-profile-overrides-path', QOS_YAML] + TOPICS,
+             '--qos-profile-overrides-path', QOS_YAML,
+             '--regex', pattern],
             env=RECORD_ENV)
         self._rec_path = str(bag)
 
