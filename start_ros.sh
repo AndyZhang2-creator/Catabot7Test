@@ -28,16 +28,23 @@ tmux send-keys -t $SESSION:"Right Camera" "export FASTRTPS_DEFAULT_PROFILES_FILE
 sleep 8
 
 # Disparity node (auto-restart on crash)
+# Custom Python disparity node (~/disparity_node.py): subscribes to /left+/right
+# /camera/image_raw (bgra8), converts to mono8, ApproximateTimeSynchronizer with
+# 0.3s slop, computes OpenCV StereoBM disparity, publishes stereo_msgs/DisparityImage
+# on /disparity. We use this instead of stereo_image_proc.launch.py because the
+# debayer step in that launch was starving the rectify_mono nodes (image_mono ~4Hz
+# vs cameras at 11-19Hz), so /disparity never published. Cameras already provide
+# decoded bgra8, so bypassing debayer+rectify is correct here.
 tmux new-window -t $SESSION -n "Disparity Node" bash
-tmux send-keys -t $SESSION:"Disparity Node" "export FASTRTPS_DEFAULT_PROFILES_FILE=/home/catabot-7/fastdds_udp.xml && source /opt/ros/jazzy/setup.bash && source camera_ws/install/setup.bash && while true; do ros2 run stereo_image_proc disparity_node --ros-args -r /left/image_rect:=/left/camera/image_raw -r /right/image_rect:=/right/camera/image_raw -r /left/camera_info:=/left/camera/camera_info -r /right/camera_info:=/right/camera/camera_info -p approximate_sync:=true -p approximate_sync_tolerance_second:=0.3; echo '[disparity] restarting in 5s...'; sleep 5; done" Enter
+tmux send-keys -t $SESSION:"Disparity Node" "export FASTRTPS_DEFAULT_PROFILES_FILE=/home/catabot-7/fastdds_udp.xml && source /opt/ros/jazzy/setup.bash && source camera_ws/install/setup.bash && while true; do python3 /home/catabot-7/disparity_node.py; echo '[disparity] restarting in 5s...'; sleep 5; done" Enter
 
 sleep 2
 
-# Point cloud node (auto-restart on crash)
-tmux new-window -t $SESSION -n "Point Cloud Node" bash
-tmux send-keys -t $SESSION:"Point Cloud Node" "export FASTRTPS_DEFAULT_PROFILES_FILE=/home/catabot-7/fastdds_udp.xml && source /opt/ros/jazzy/setup.bash && source camera_ws/install/setup.bash && while true; do ros2 run stereo_image_proc point_cloud_node --ros-args -r left/image_rect_color:=/left/camera/image_raw -r left/camera_info:=/left/camera/camera_info -r right/camera_info:=/right/camera/camera_info -p approximate_sync:=true -p approximate_sync_tolerance_second:=0.3; echo '[point cloud] restarting in 5s...'; sleep 5; done" Enter
-
-sleep 2
+# Point cloud node — DISABLED 2026-05-11 to save CPU; image_sub_sync.py only uses /disparity.
+# To re-enable, uncomment the three lines below.
+# tmux new-window -t $SESSION -n "Point Cloud Node" bash
+# tmux send-keys -t $SESSION:"Point Cloud Node" "export FASTRTPS_DEFAULT_PROFILES_FILE=/home/catabot-7/fastdds_udp.xml && source /opt/ros/jazzy/setup.bash && source camera_ws/install/setup.bash && while true; do ros2 run stereo_image_proc point_cloud_node --ros-args -r left/image_rect_color:=/left/camera/image_raw -r left/camera_info:=/left/camera/camera_info -r right/camera_info:=/right/camera/camera_info -p approximate_sync:=true -p approximate_sync_tolerance_second:=0.3; echo '[point cloud] restarting in 5s...'; sleep 5; done" Enter
+# sleep 2
 
 # YOLO (docker, auto-restart on crash)
 tmux new-window -t $SESSION -n "YOLO" bash
