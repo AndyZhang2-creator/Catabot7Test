@@ -28,3 +28,4 @@ Each file is named YYYY-MM-DD.md and contains software changes, hardware work, a
 | [2026-04-16](2026-04-16.md) | Git setup, camera device fix, bag recorder/player/viewer nodes, OOM/crash diagnosis, swap 1GB→4GB, bag→MP4 export |
 | [2026-04-29](2026-04-29.md) | Camera watchdog, bag manager node, RViz integration (`catabot.rviz`), MP4 export fix (H.264 via ffmpeg) |
 | [2026-05-08](2026-05-08.md) | Switched to full MAVROS, fixed dialout permissions, bag records all `/mavros/*` topics, compressed images (~66% bag size reduction) |
+| [2026-05-11](2026-05-11.md) | Custom `disparity_node.py` (OpenCV StereoBM, ~1.6 Hz); ArduPilot waypoint + BendyRuler avoidance guide; multi-agent parallel workflow |
