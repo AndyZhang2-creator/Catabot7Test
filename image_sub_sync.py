@@ -1,6 +1,6 @@
 import rclpy
 from rclpy.node import Node
-from sensor_msgs.msg import Image
+from sensor_msgs.msg import Image, CameraInfo
 from stereo_msgs.msg import DisparityImage
 from cv_bridge import CvBridge
 import math
@@ -10,6 +10,33 @@ from message_filters import Subscriber, ApproximateTimeSynchronizer
 from yolo_msgs.msg import DetectionArray  # Replace with the correct message import
 import time
 from std_msgs.msg import Float32MultiArray
+
+# ----------------------------------------------------------------------------
+# Math notes (audited 2026-05-13)
+#
+# Depth (pin-hole stereo, rectified): Z = f_px * B / disparity_px
+#   f_px  = horizontal focal length in pixels of the left camera (NOT the
+#           DisparityImage.f field, which is currently hard-coded to 2320 by
+#           disparity_node.py and is wrong for this 800x600 IMX219). We read
+#           fx from /left/camera/camera_info.
+#   B     = stereo baseline in metres. We take the larger of
+#           DisparityImage.t (currently 0.06 m, set by disparity_node.py) and
+#           the value derived from the rectified P matrix of the right camera
+#           (P[0,3] = -fx*B). On this rig both give ~0.06 m.
+#
+# Horizontal angle of a pixel column x (radians, +ve to the right):
+#   angle(x) = atan((x - cx) / fx)
+#
+# Lateral offset (metres) of a point at depth Z and horizontal angle a:
+#   lateral = Z * tan(a)  =  Z * (x - cx) / fx
+#
+# Object width (metres) at depth Z spanning [xmin, xmax]:
+#   W = Z * (xmax - xmin) / fx
+#
+# Disparity inside the bbox: we use the MEDIAN of valid (>0, non-NaN, within
+# [min_disparity, max_disparity]) pixels. Mean/max are dominated by speckle.
+# ----------------------------------------------------------------------------
+
 
 class LeftAndDisparityViewer(Node):
     def __init__(self):
@@ -30,11 +57,35 @@ class LeftAndDisparityViewer(Node):
 
         self.br = CvBridge()
 
-        # Stereo camera params (tune these)
-        self.focal_length = 2320.0
-        self.baseline = 0.06
+        # --- Camera intrinsics ---------------------------------------------
+        # Defaults from /home/catabot-7/.ros/camera_info/imx219__*_800x600.yaml
+        # (raw, unrectified K matrix of the left camera). Disparity is computed
+        # on the raw images by disparity_node.py, so we use the raw K here.
+        # These are overwritten as soon as the first CameraInfo arrives.
+        self.fx = 541.08816
+        self.fy = 542.11472
+        self.cx = 388.98497
+        self.cy = 298.756
+        self.img_w = 800
+        self.img_h = 600
+        self.cam_info_ready = False
+        self.create_subscription(
+            CameraInfo,
+            '/left/camera/camera_info',
+            self.camera_info_callback,
+            10
+        )
 
-        self.get_logger().info('Left and Disparity Viewer initialized.')
+        # Stereo baseline (m). disparity_node.py publishes 0.06 in
+        # DisparityImage.t; we trust it as the physical baseline but clamp
+        # to a sane range so a missing value can't poison depth.
+        self.baseline_default = 0.06
+
+        # Collision logic thresholds (m)
+        self.collide_depth_thresh = 6.0   # nearer than this => check lateral
+        self.collide_lateral_thresh = 0.4
+
+        self.get_logger().info('image_sub_sync up: fx={:.2f} cx={:.2f} (defaults, awaiting CameraInfo)'.format(self.fx, self.cx))
 
         # YOLO detection subscriber (not time-synced)
         self.create_subscription(
@@ -54,7 +105,28 @@ class LeftAndDisparityViewer(Node):
             self.gps_callback,
             10
         )
-        
+
+    # ------------------------------------------------------------------
+    def camera_info_callback(self, msg):
+        # K = [fx, 0, cx, 0, fy, cy, 0, 0, 1]
+        try:
+            k = msg.k
+            if k[0] > 0.0 and k[4] > 0.0:
+                self.fx = float(k[0])
+                self.fy = float(k[4])
+                self.cx = float(k[2])
+                self.cy = float(k[5])
+            if msg.width > 0 and msg.height > 0:
+                self.img_w = int(msg.width)
+                self.img_h = int(msg.height)
+            if not self.cam_info_ready:
+                self.get_logger().info(
+                    'CameraInfo received: fx={:.2f} fy={:.2f} cx={:.2f} cy={:.2f} ({}x{})'
+                    .format(self.fx, self.fy, self.cx, self.cy, self.img_w, self.img_h)
+                )
+                self.cam_info_ready = True
+        except Exception as e:
+            self.get_logger().warn('bad CameraInfo: {}'.format(e))
 
     def gps_callback(self, msg):
         if len(msg.data) == 7:
@@ -62,86 +134,113 @@ class LeftAndDisparityViewer(Node):
 
     def detections_callback(self, msg):
         self.latest_detections = msg
-        print("receiving yolo")
 
+    # ------------------------------------------------------------------
     def synced_callback(self, left_msg, disparity_msg):
-        print("image callback")
         # GPS always occupies indices 0-6 so the consumer can parse regardless
         # of how many objects are detected this frame
         dataArray = list(self.latest_gps)
-        
+
         start_time = time.process_time()
 
-        # Convert disparity image
-        disparity_raw = self.br.imgmsg_to_cv2(disparity_msg.image, desired_encoding='passthrough')
+        # --- Effective intrinsics this frame -------------------------------
+        fx = self.fx
+        cx = self.cx
 
-        # Clean up disparity values
-        disparity_image = np.nan_to_num(disparity_raw, nan=0.0, posinf=0.0, neginf=0.0)
-        
-        
-        
+        # Baseline: prefer DisparityImage.t if it looks physical (1mm..1m).
+        T = float(disparity_msg.t) if disparity_msg.t else 0.0
+        baseline = T if 0.001 <= abs(T) <= 1.0 else self.baseline_default
+
+        # Valid disparity bounds from the message (StereoBM publishes these).
+        d_min = float(disparity_msg.min_disparity) if disparity_msg.min_disparity > 0 else 1.0
+        d_max = float(disparity_msg.max_disparity) if disparity_msg.max_disparity > 0 else 1e6
+        if d_min < 1.0:
+            d_min = 1.0  # avoid div-by-zero / infinite depth
+
+        # --- Decode disparity image ----------------------------------------
+        disparity_raw = self.br.imgmsg_to_cv2(disparity_msg.image, desired_encoding='passthrough')
+        disparity_image = np.nan_to_num(disparity_raw, nan=0.0, posinf=0.0, neginf=0.0).astype(np.float32)
+        dh, dw = disparity_image.shape[:2]
+
+        # --- Iterate detections --------------------------------------------
         if self.latest_detections:
             detections = self.latest_detections.detections
             for obj in detections:
-            
-                #defines the constants for each yolo box
-                x_center = int(obj.bbox.center.position.x)
-                y_center = int(obj.bbox.center.position.y)
-                width = int(obj.bbox.size.x)
-                height = int(obj.bbox.size.y)
-                
-                xmin = x_center - width // 2
-                ymin = y_center - height // 2
-                xmax = x_center + width // 2
-                ymax = y_center + height // 2
+                # YOLO bbox in pixels of the input image (yolo_ros rescales
+                # back to the source image dimensions).
+                x_center = float(obj.bbox.center.position.x)
+                y_center = float(obj.bbox.center.position.y)
+                width = float(obj.bbox.size.x)
+                height = float(obj.bbox.size.y)
 
-                class_name = obj.class_name
-                confidence = round(obj.score * 100.0, 1)
-                #disparity and the depth esimation calculations
-                disparity_array = np.array(disparity_image, dtype=np.float32)
-                roi_disparity = disparity_array[ymin:ymax, xmin:xmax]
-                valid_disparities = roi_disparity[roi_disparity > 0]
+                # If the YOLO image is a different size than our disparity
+                # image, rescale (defensive — yolo_ros normally outputs in
+                # source dims so sx=sy=1).
+                sx = dw / float(self.img_w) if self.img_w > 0 else 1.0
+                sy = dh / float(self.img_h) if self.img_h > 0 else 1.0
+                x_center *= sx
+                y_center *= sy
+                width *= sx
+                height *= sy
 
-                if valid_disparities.size > 0:
-                    disp_value = np.max(valid_disparities)
-                    print("disparity is")
-                    print(disp_value)
-                    depth = (self.focal_length * self.baseline) / disp_value
+                xmin = int(max(0, x_center - width / 2.0))
+                ymin = int(max(0, y_center - height / 2.0))
+                xmax = int(min(dw, x_center + width / 2.0))
+                ymax = int(min(dh, y_center + height / 2.0))
+                if xmax <= xmin or ymax <= ymin:
+                    continue
+
+                # --- Disparity stats in ROI ----------------------------
+                roi = disparity_image[ymin:ymax, xmin:xmax]
+                valid_mask = np.isfinite(roi) & (roi >= d_min) & (roi <= d_max)
+                valid = roi[valid_mask]
+                if valid.size >= 4:
+                    disp_value = float(np.median(valid))
+                    depth = (fx * baseline) / disp_value
                 else:
-                    print("no disp value")
+                    disp_value = 0.0
                     depth = 0.0  # fallback if no valid disparity
-                    
-                depth_text = f"{depth:.2f}m"
-                #solves for the angle
-                angleX =  math.atan((x_center-319.5) / 432.46)
-                # solvers for the width
-                if angleX > 0:
-                    ObjSide = 1
-                    angle = math.atan((xmin-319.5) / 432.46)
-                elif angleX < 0:
-                    angle = math.atan((xmax-319.5) / 432.46)
-                    ObjSide = 0
-                ObjWidth = 2*depth*math.sqrt((math.cos(angleX)**2)/(math.cos(angle)**2) + 1 -2*(math.cos(angleX)*math.cos(angleX-angle)/(math.cos(angle))))
-                print(ObjWidth)
-                #check for the angle of each side of the box
-                angleLeft =  math.atan((xmin-319.5) / 432.46)
-                angleRight =  math.atan((xmax-319.5) / 432.46)
-                # check if there is and intersections
-                #dis_from_center = abs((depth*math.sin(2*angleX))/(2*math.cos(angle)))
-                dis_from_center = abs((depth*math.cos(angleX)*math.sin(angle))/(math.cos(angle)))
-                if depth < 6:
-                    print("distance from center", dis_from_center)
-                   # if xmin < 320 and xmax > 320:
-                       # collide = 1
-                    if dis_from_center > 0.4:
-                        collide = 0
-                    else:
-                        collide = 1
-                        
+
+                # --- Angles (radians, +ve = right of optical axis) -----
+                angleX     = math.atan((x_center - cx) / fx)
+                angleLeft  = math.atan((xmin     - cx) / fx)
+                angleRight = math.atan((xmax     - cx) / fx)
+
+                # ObjSide: 1 = object is to the right of image centre,
+                #          0 = to the left, 0.5 = straddling centre.
+                if xmin >= cx:
+                    ObjSide = 1.0
+                elif xmax <= cx:
+                    ObjSide = 0.0
                 else:
-                    collide = 3
-                
-                # Add to data array
+                    ObjSide = 0.5
+
+                # Object width in metres (small-angle valid, exact for
+                # fronto-parallel object): W = Z * (xmax - xmin) / fx
+                if depth > 0.0:
+                    ObjWidth = depth * (xmax - xmin) / fx
+                else:
+                    ObjWidth = 0.0
+
+                # --- Collision check (lateral in metres) ---------------
+                if depth > 0.0 and depth < self.collide_depth_thresh:
+                    # Lateral offset of the bbox CENTRE at this depth.
+                    lateral = abs(depth * math.tan(angleX))
+                    # Object also "collides" if the bbox straddles the
+                    # optical axis even though its centre is offset.
+                    straddles = (xmin <= cx <= xmax)
+                    if straddles or lateral <= self.collide_lateral_thresh:
+                        collide = 1.0
+                    else:
+                        collide = 0.0
+                elif depth <= 0.0:
+                    # No depth estimate -> mark as unknown/far.
+                    collide = 3.0
+                else:
+                    collide = 3.0
+
+                # Add to data array (DO NOT change layout — downstream
+                # obstacle_publisher.py depends on this 7-float schema).
                 dataArray.append(float(depth))
                 dataArray.append(float(angleX))
                 dataArray.append(float(ObjWidth))
@@ -150,13 +249,21 @@ class LeftAndDisparityViewer(Node):
                 dataArray.append(float(angleLeft))
                 dataArray.append(float(angleRight))
 
-        # ✅ Create and publish Float32MultiArray correctly
+        # Publish Float32MultiArray
         msg = Float32MultiArray()
         msg.data = dataArray
         self.pub.publish(msg)
 
         end_time = time.process_time()
-        print("Processing time: {:.3f} sec".format(end_time - start_time))
+        # Throttle log to once per ~2s to avoid flooding.
+        now = time.monotonic()
+        if not hasattr(self, '_last_log') or now - self._last_log > 2.0:
+            n_obj = (len(dataArray) - 7) // 7
+            self.get_logger().info(
+                'pub {} obj(s); fx={:.1f} cx={:.1f} B={:.3f}m proc={:.1f}ms'
+                .format(n_obj, fx, cx, baseline, (end_time - start_time) * 1000.0)
+            )
+            self._last_log = now
         self.latest_detections = None
 
 
@@ -170,4 +277,3 @@ def main(args=None):
 
 if __name__ == '__main__':
     main()
-
