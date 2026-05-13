@@ -202,7 +202,7 @@ ArduPilot already has a mature avoidance planner. We don't write the avoidance a
 | `OA_BR_TYPE` | `1` | 1 = horizontal (for boats) |
 | `PRX1_TYPE` | `2` | MAVLink obstacle source |
 | `PRX1_ORIENT` | `0` | sensor faces forward |
-| `AVOID_ENABLE` | `7` | all avoidance sources on (bitmask: 1 = fence, 2 = stop at obstacles, 4 = proximity) |
+| `AVOID_ENABLE` | `3` | **bitmask** (verified from ArduPilot docs): bit 0 = UseFence, bit 1 = UseProximitySensor, bit 2 = UseBeaconFence. 3 = fence + proximity (correct for catabot). 7 would also enable BeaconFence which we don't have. |
 | `AVOID_ANGLE_MAX` | `75` deg | max deflection from path |
 | `AVOID_BEHAVE` | `0` | slide (vs stop) |
 
