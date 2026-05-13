@@ -29,3 +29,10 @@ Each file is named YYYY-MM-DD.md and contains software changes, hardware work, a
 | [2026-04-29](2026-04-29.md) | Camera watchdog, bag manager node, RViz integration (`catabot.rviz`), MP4 export fix (H.264 via ffmpeg) |
 | [2026-05-08](2026-05-08.md) | Switched to full MAVROS, fixed dialout permissions, bag records all `/mavros/*` topics, compressed images (~66% bag size reduction) |
 | [2026-05-11](2026-05-11.md) | Custom `disparity_node.py` (OpenCV StereoBM, ~1.6 Hz); ArduPilot waypoint + BendyRuler avoidance guide; multi-agent parallel workflow |
+
+## Reference docs (not daily logs)
+
+| File | Purpose |
+|------|---------|
+| [`setup_guide.md`](setup_guide.md) | **Full setup checklist** from "nothing wired" → autonomous mission with obstacle avoidance — 11 phases, every param value, every command |
+| [`ardupilot_waypoint_guide.md`](ardupilot_waypoint_guide.md) | Deep dive on ArduPilot params, PID tuning, BendyRuler — referenced by setup_guide.md |
