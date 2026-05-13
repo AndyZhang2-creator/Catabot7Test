@@ -71,6 +71,12 @@ tmux send-keys -t $SESSION:"MAVROS Bridge" "export FASTRTPS_DEFAULT_PROFILES_FIL
 
 sleep 2
 
+# Obstacle publisher — /output/vec → /mavros/obstacle/send (LaserScan) for ArduPilot BendyRuler
+tmux new-window -t $SESSION -n "Obstacle Pub" bash
+tmux send-keys -t $SESSION:"Obstacle Pub" "export FASTRTPS_DEFAULT_PROFILES_FILE=/home/catabot-7/fastdds_udp.xml && source /opt/ros/jazzy/setup.bash && source ~/camera_ws/install/setup.bash && while true; do python3 /home/catabot-7/obstacle_publisher.py; echo '[obstacle pub] restarting in 5s...'; sleep 5; done" Enter
+
+sleep 2
+
 # Camera watchdog — kills stuck camera nodes so the restart loop above revives them
 tmux new-window -t $SESSION -n "Cam Watchdog" bash
 tmux send-keys -t $SESSION:"Cam Watchdog" "export FASTRTPS_DEFAULT_PROFILES_FILE=/home/catabot-7/fastdds_udp.xml && source /opt/ros/jazzy/setup.bash && source ~/camera_ws/install/setup.bash && while true; do python3 /home/catabot-7/camera_watchdog.py; echo '[watchdog] restarting in 5s...'; sleep 5; done" Enter
