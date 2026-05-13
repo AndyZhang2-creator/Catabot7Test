@@ -14,9 +14,9 @@ from rclpy.node import Node
 from sensor_msgs.msg import Image
 from rclpy.qos import QoSProfile, ReliabilityPolicy, DurabilityPolicy
 
-STALE_SEC = 15   # seconds without a frame → kill
-GRACE_SEC  = 40  # startup grace period before watchdog activates
-CHECK_SEC  = 5   # check interval
+STALE_SEC = 30   # seconds without a frame → kill (was 15, but IMX219 cold boot can take 15-20s after a restart)
+GRACE_SEC = 60   # startup grace period before watchdog activates (was 40)
+CHECK_SEC = 5    # check interval
 
 QOS = QoSProfile(
     depth=1,

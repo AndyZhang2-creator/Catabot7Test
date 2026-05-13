@@ -7,15 +7,16 @@ this Pi). Subscribes to /left/camera/image_raw and /right/camera/image_raw
 (bgra8, 800x600), converts to mono8, time-synchronises, runs OpenCV StereoBM,
 and publishes stereo_msgs/DisparityImage on /disparity.
 
-image_sub_sync.py consumes /disparity and only uses the .image field, so the f
-and T fields are filled with the values it hard-codes downstream (focal=2320,
-baseline=0.06) for consistency, but they are not required for it to work.
+DisparityImage.f is taken live from /left/camera/camera_info (K[0]) so
+downstream consumers (image_sub_sync.py, obstacle_publisher.py) get the
+correct focal length. Baseline T is a fixed parameter (default 0.06 m);
+override with --ros-args -p baseline:=<m> if your stereo rig differs.
 """
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
 from message_filters import Subscriber, ApproximateTimeSynchronizer
-from sensor_msgs.msg import Image
+from sensor_msgs.msg import Image, CameraInfo
 from stereo_msgs.msg import DisparityImage
 from cv_bridge import CvBridge
 import cv2
@@ -26,6 +27,11 @@ class DisparityNode(Node):
     def __init__(self):
         super().__init__('disparity_node')
         self.bridge = CvBridge()
+
+        self.declare_parameter('baseline', 0.06)
+        self.declare_parameter('fallback_focal', 541.09)
+        self._baseline = float(self.get_parameter('baseline').value)
+        self._focal = float(self.get_parameter('fallback_focal').value)  # until CameraInfo arrives
 
         qos = QoSProfile(
             reliability=ReliabilityPolicy.RELIABLE,
@@ -39,6 +45,10 @@ class DisparityNode(Node):
             [self.left_sub, self.right_sub], queue_size=10, slop=0.3
         )
         self.sync.registerCallback(self.cb)
+
+        # Live focal length from camera_info (only need K[0] = fx)
+        self.create_subscription(CameraInfo, '/left/camera/camera_info',
+                                 self._on_caminfo, 10)
 
         self.pub = self.create_publisher(DisparityImage, '/disparity', 5)
 
@@ -55,8 +65,15 @@ class DisparityNode(Node):
         self.get_logger().info('disparity_node up: /left+/right image_raw -> /disparity')
 
     def report(self):
-        self.get_logger().info(f'published {self.n} disparity msgs in last 5s')
+        self.get_logger().info(
+            f'published {self.n} disparity msgs in last 5s '
+            f'(f={self._focal:.2f}, T={self._baseline:.3f})'
+        )
         self.n = 0
+
+    def _on_caminfo(self, msg):
+        if len(msg.k) >= 1 and msg.k[0] > 0:
+            self._focal = float(msg.k[0])
 
     def to_mono(self, msg):
         # camera_ros publishes bgra8 on this system
@@ -83,8 +100,8 @@ class DisparityNode(Node):
             out.header = left_msg.header
             out.image = self.bridge.cv2_to_imgmsg(disp, encoding='32FC1')
             out.image.header = left_msg.header
-            out.f = 2320.0
-            out.t = 0.06
+            out.f = self._focal
+            out.t = self._baseline
             out.min_disparity = float(self.bm.getMinDisparity())
             out.max_disparity = float(self.bm.getMinDisparity() + self.bm.getNumDisparities() - 1)
             out.delta_d = 1.0 / 16.0
