@@ -30,6 +30,7 @@ Each file is named YYYY-MM-DD.md and contains software changes, hardware work, a
 | [2026-05-08](2026-05-08.md) | Switched to full MAVROS, fixed dialout permissions, bag records all `/mavros/*` topics, compressed images (~66% bag size reduction) |
 | [2026-05-11](2026-05-11.md) | Custom `disparity_node.py` (OpenCV StereoBM, ~1.6 Hz); ArduPilot waypoint + BendyRuler avoidance guide; multi-agent parallel workflow |
 | [2026-05-18](2026-05-18.md) | Pipeline audit + fixes: timestamp-matched YOLO buffer in image_sub_sync, bag QoS keys aligned, disparity slop 0.3s→1.5s; Mission Planner errors diagnosed as wrong (Copter) firmware; MAVROS crash-loop = Pixhawk USB on laptop |
+| [2026-06-23](2026-06-23.md) | Chassis redesign: TPU electronics-bay lid + electromagnet mount (both in progress); bag_manager.py auto-record cycling (60s segments); CLAUDE.md defaults to Fusion GPT-5.5 workflow |
 
 ## Reference docs (not daily logs)
 

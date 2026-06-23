@@ -49,18 +49,23 @@ RECORD_ENV = {k: v for k, v in os.environ.items()
 PLAY_ENV = {**os.environ, 'FASTRTPS_DEFAULT_PROFILES_FILE': FASTRTPS}
 
 
+CYCLE_SECONDS = 60          # auto-record cycle length
+
+
 class BagManager(Node):
     def __init__(self):
         super().__init__('bag_manager')
         BAGS_DIR.mkdir(exist_ok=True)
 
         self.declare_parameter('play_bag', '')
+        self.declare_parameter('auto_record', True)   # set False to disable
 
         self._rec_proc  = None
         self._play_proc = None
         self._republish_procs = []
         self._rec_path  = None
         self._play_path = None
+        self._auto = True           # tracks auto-cycle state
 
         self.create_service(Trigger, '/bag/record/start', self._start_rec)
         self.create_service(Trigger, '/bag/record/stop',  self._stop_rec)
@@ -69,6 +74,13 @@ class BagManager(Node):
 
         self._pub = self.create_publisher(String, '/bag/status', 10)
         self.create_timer(1.0, self._tick)
+
+        # Auto-record: wait 15s for topics to come up, then start cycling
+        self._cycle_timer = None
+        if self.get_parameter('auto_record').get_parameter_value().bool_value:
+            self._auto_start_timer = self.create_timer(15.0, self._auto_start_once)
+        else:
+            self._auto = False
 
         self.get_logger().info('Bag manager ready.')
 
@@ -82,18 +94,39 @@ class BagManager(Node):
     def _playing(self):
         return self._play_proc is not None and self._play_proc.poll() is None
 
-    # ── recording ────────────────────────────────────────────────────────────
+    # ── auto-record cycle ────────────────────────────────────────────────────
 
-    def _start_rec(self, _, res):
+    def _auto_start_once(self, timer_fired=None):
+        """Called once after 15s startup delay. Starts first recording + cycle timer."""
+        # Destroy the one-shot timer so it doesn't fire again
+        if hasattr(self, '_auto_start_timer'):
+            self.destroy_timer(self._auto_start_timer)
+        self._do_start_recording()
+        self._cycle_timer = self.create_timer(float(CYCLE_SECONDS), self._auto_cycle)
+        self.get_logger().info(
+            f'Auto-record started, cycling every {CYCLE_SECONDS}s')
+
+    def _auto_cycle(self):
+        """Stop current bag, save it, start a new one."""
+        if not self._auto:
+            return
         if self._recording:
-            res.success, res.message = False, 'Already recording'
-            return res
+            saved = Path(self._rec_path).name
+            self._do_stop_recording()
+            self.get_logger().info(f'Auto-cycle saved → {saved}')
+        self._do_start_recording()
+
+    # ── recording (shared helpers) ─────────────────────────────────────────
+
+    def _do_start_recording(self):
+        """Start a new bag recording. Returns (success, message)."""
+        if self._recording:
+            return False, 'Already recording'
         if self._playing:
             self._kill(self._play_proc)
             self._play_proc = None
 
         bag = BAGS_DIR / datetime.now().strftime('%Y%m%d_%H%M%S')
-        # Record explicit topics + every /mavros/* topic via regex
         pattern = '^(' + '|'.join(t for t in TOPICS) + r'|/mavros/.*)$'
         self._rec_proc = subprocess.Popen(
             ['ros2', 'bag', 'record', '-o', str(bag),
@@ -102,21 +135,30 @@ class BagManager(Node):
             env=RECORD_ENV)
         self._rec_path = str(bag)
 
-        res.success = True
-        res.message = f'Recording → {bag.name}'
-        self.get_logger().info(res.message)
+        self.get_logger().info(f'Recording → {bag.name}')
+        return True, f'Recording → {bag.name}'
+
+    def _do_stop_recording(self):
+        """Stop current recording. Returns (success, message)."""
+        if not self._recording:
+            return False, 'Not recording'
+        self._kill(self._rec_proc)
+        self._rec_proc = None
+        name = Path(self._rec_path).name
+        self.get_logger().info(f'Saved → {name}')
+        return True, f'Saved → {name}'
+
+    # ── recording (service callbacks) ──────────────────────────────────────
+
+    def _start_rec(self, _, res):
+        self._auto = True           # manual start also (re)enables auto-cycle
+        res.success, res.message = self._do_start_recording()
         return res
 
     def _stop_rec(self, _, res):
-        if not self._recording:
-            res.success, res.message = False, 'Not recording'
-            return res
-
-        self._kill(self._rec_proc)
-        self._rec_proc = None
-        res.success = True
-        res.message = f'Saved → {Path(self._rec_path).name}'
-        self.get_logger().info(res.message)
+        self._auto = False          # manual stop disables auto-cycle
+        res.success, res.message = self._do_stop_recording()
+        res.message += ' (auto-cycle paused)'
         return res
 
     # ── playback ─────────────────────────────────────────────────────────────

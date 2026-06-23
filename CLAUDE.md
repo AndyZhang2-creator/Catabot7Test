@@ -2,6 +2,29 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+## Model Preferences
+
+Use the latest Claude model family (Claude 4.5/4.6):
+- **Opus 4.6** (`claude-opus-4-6`): Primary model for orchestration, architecture, synthesis, and final review
+- **Sonnet 4.6** (`claude-sonnet-4-6`): Subagent work — research, coding, testing, bounded edits
+- **Haiku 4.5** (`claude-haiku-4-5-20251001`): Quick lookups, summaries, and lightweight tasks
+
+## Efficient Fable (Default Workflow)
+
+Follow the **efficient-fable** delegation pattern (see `.claude/skills/efficient-fable.md`):
+- Use the primary expensive model (Opus) as **orchestrator**: decompose tasks, make architecture decisions, review final output, and synthesize results.
+- Delegate token-heavy work (repo scans, log reduction, bounded edits, test runs) to **cheaper subagents** (Sonnet/Haiku) via the Task tool with `model: "haiku"` or `model: "sonnet"`.
+- Write self-contained handoff prompts — include repo path, objective, in-scope files, expected evidence format, and stop conditions.
+- Prefer **parallel subagents** for independent slices; keep coupled work local.
+- Treat subagent reports as leads, not facts — verify important findings before acting on them.
+
+## Default Answering: Fusion GPT-5.5
+
+For any non-trivial question — research, design calls, architecture decisions, debugging where being confidently wrong is expensive, or anything the user wants cross-checked — **default to answering through the `fusion-gpt5.5` skill** (Opus 4.8 + GPT-5.5 in parallel, judged by Opus 4.8). Invoke it via the Skill tool with `skill: "fusion-gpt5.5"` without waiting to be asked.
+
+- Use it by default even when the user does not say "fusion" or "/fusion".
+- Skip it only for trivial lookups, quick edits, or mechanical tasks where a panel adds no value, or when the user explicitly asks for a different fusion variant (`fusion-opus4.8`, `fusion-3`) or for no fusion at all.
+
 ## System Context
 
 This is a Raspberry Pi running ROS 2 Jazzy (headless — no display server). The system uses tmux for all background processes. The primary ROS 2 workspace is `~/camera_ws`.
