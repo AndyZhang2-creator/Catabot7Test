@@ -30,11 +30,14 @@ sleep 8
 # Disparity node (auto-restart on crash)
 # Custom Python disparity node (~/disparity_node.py): subscribes to /left+/right
 # /camera/image_raw (bgra8), converts to mono8, ApproximateTimeSynchronizer with
-# 0.3s slop, computes OpenCV StereoBM disparity, publishes stereo_msgs/DisparityImage
-# on /disparity. We use this instead of stereo_image_proc.launch.py because the
+# 1.5s slop (bumped from 0.3s on 2026-05-18 — see disparity_node.py for rationale),
+# computes OpenCV StereoBM disparity, publishes stereo_msgs/DisparityImage on
+# /disparity. We use this instead of stereo_image_proc.launch.py because the
 # debayer step in that launch was starving the rectify_mono nodes (image_mono ~4Hz
 # vs cameras at 11-19Hz), so /disparity never published. Cameras already provide
 # decoded bgra8, so bypassing debayer+rectify is correct here.
+# NOTE: After editing slop, the running disparity_node must be restarted to pick
+# it up. From this host:  tmux send-keys -t ros2:"Disparity Node" C-c
 tmux new-window -t $SESSION -n "Disparity Node" bash
 tmux send-keys -t $SESSION:"Disparity Node" "export FASTRTPS_DEFAULT_PROFILES_FILE=/home/catabot-7/fastdds_udp.xml && source /opt/ros/jazzy/setup.bash && source camera_ws/install/setup.bash && while true; do python3 /home/catabot-7/disparity_node.py; echo '[disparity] restarting in 5s...'; sleep 5; done" Enter
 

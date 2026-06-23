@@ -6,6 +6,7 @@ from cv_bridge import CvBridge
 import math
 import cv2
 import numpy as np
+from collections import deque
 from message_filters import Subscriber, ApproximateTimeSynchronizer
 from yolo_msgs.msg import DetectionArray  # Replace with the correct message import
 import time
@@ -87,14 +88,19 @@ class LeftAndDisparityViewer(Node):
 
         self.get_logger().info('image_sub_sync up: fx={:.2f} cx={:.2f} (defaults, awaiting CameraInfo)'.format(self.fx, self.cx))
 
-        # YOLO detection subscriber (not time-synced)
+        # YOLO detection subscriber. We buffer recent messages and match the
+        # one nearest to each disparity frame's stamp (within max_age). YOLO
+        # publishes much slower (~0.6 Hz) than disparity (~15 Hz), so the
+        # buffer lets us reuse a single detection across many disparity frames
+        # without overshooting into stale data if YOLO drops out.
         self.create_subscription(
             DetectionArray,
             '/yolo/detections',
             self.detections_callback,
             10
         )
-        self.latest_detections = None
+        self.detections_buffer = deque(maxlen=10)
+        self.detections_max_age_sec = 2.0
 
         # GPS from mavlink_gps_node — [lat, lon, alt, heading, speed, fix_type, sats]
         # Defaults to all zeros until a fix is received
@@ -132,8 +138,26 @@ class LeftAndDisparityViewer(Node):
         if len(msg.data) == 7:
             self.latest_gps = list(msg.data)
 
+    @staticmethod
+    def _stamp_to_ns(stamp):
+        return stamp.sec * 1_000_000_000 + stamp.nanosec
+
     def detections_callback(self, msg):
-        self.latest_detections = msg
+        self.detections_buffer.append((self._stamp_to_ns(msg.header.stamp), msg))
+
+    def _match_detections(self, disp_stamp):
+        if not self.detections_buffer:
+            return None
+        target_ns = self._stamp_to_ns(disp_stamp)
+        max_age_ns = int(self.detections_max_age_sec * 1e9)
+        best = None
+        best_dt = max_age_ns + 1
+        for ts, msg in self.detections_buffer:
+            dt = abs(target_ns - ts)
+            if dt < best_dt:
+                best_dt = dt
+                best = msg
+        return best
 
     # ------------------------------------------------------------------
     def synced_callback(self, left_msg, disparity_msg):
@@ -163,8 +187,9 @@ class LeftAndDisparityViewer(Node):
         dh, dw = disparity_image.shape[:2]
 
         # --- Iterate detections --------------------------------------------
-        if self.latest_detections:
-            detections = self.latest_detections.detections
+        matched = self._match_detections(disparity_msg.header.stamp)
+        if matched is not None:
+            detections = matched.detections
             for obj in detections:
                 # YOLO bbox in pixels of the input image (yolo_ros rescales
                 # back to the source image dimensions).
@@ -264,7 +289,6 @@ class LeftAndDisparityViewer(Node):
                 .format(n_obj, fx, cx, baseline, (end_time - start_time) * 1000.0)
             )
             self._last_log = now
-        self.latest_detections = None
 
 
 def main(args=None):

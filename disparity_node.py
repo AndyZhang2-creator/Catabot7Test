@@ -41,8 +41,12 @@ class DisparityNode(Node):
 
         self.left_sub = Subscriber(self, Image, '/left/camera/image_raw', qos_profile=qos)
         self.right_sub = Subscriber(self, Image, '/right/camera/image_raw', qos_profile=qos)
+        # slop bumped 0.3 -> 1.5 s on 2026-05-18 (audit P3): left/right
+        # cameras free-run independently and arrival-order pairs drift up
+        # to ~1.6 s on this Pi under load. Boat speed ~1 m/s, so 1.5 s of
+        # stale stereo is still well under the typical detection range.
         self.sync = ApproximateTimeSynchronizer(
-            [self.left_sub, self.right_sub], queue_size=10, slop=0.3
+            [self.left_sub, self.right_sub], queue_size=10, slop=1.5
         )
         self.sync.registerCallback(self.cb)
 

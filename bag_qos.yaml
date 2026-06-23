@@ -1,5 +1,34 @@
-/left/camera/image_raw:
-  reliability: best_effort
+# QoS overrides for ros2 bag record. Keys MUST match the topic names listed
+# in bag_manager.py TOPICS verbatim (otherwise the override silently does
+# nothing and the recorder falls back to its default BEST_EFFORT, which fails
+# to match RELIABLE publishers and yields 0 messages).
+#
+# Verified live publisher QoS on 2026-05-18:
+#   /left/camera/image_raw/compressed   RELIABLE, VOLATILE
+#   /right/camera/image_raw/compressed  RELIABLE, VOLATILE
+#   /left/camera/camera_info            RELIABLE, VOLATILE
+#   /right/camera/camera_info           RELIABLE, VOLATILE
+#   /disparity                          RELIABLE, VOLATILE
+#   /yolo/detections                    BEST_EFFORT, VOLATILE
+#   /mavlink/gps                        BEST_EFFORT, VOLATILE
+#   /output/vec                         RELIABLE, VOLATILE
+/left/camera/image_raw/compressed:
+  reliability: reliable
+  durability: volatile
+  history: keep_last
+  depth: 10
+/right/camera/image_raw/compressed:
+  reliability: reliable
+  durability: volatile
+  history: keep_last
+  depth: 10
+/left/camera/camera_info:
+  reliability: reliable
+  durability: volatile
+  history: keep_last
+  depth: 10
+/right/camera/camera_info:
+  reliability: reliable
   durability: volatile
   history: keep_last
   depth: 10
@@ -19,7 +48,7 @@
   history: keep_last
   depth: 10
 /output/vec:
-  reliability: best_effort
+  reliability: reliable
   durability: volatile
   history: keep_last
   depth: 10
