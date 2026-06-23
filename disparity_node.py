@@ -45,8 +45,15 @@ class DisparityNode(Node):
         # cameras free-run independently and arrival-order pairs drift up
         # to ~1.6 s on this Pi under load. Boat speed ~1 m/s, so 1.5 s of
         # stale stereo is still well under the typical detection range.
+        #
+        # queue_size raised 10 -> 30 on 2026-06-23: ApproximateTime picks the
+        # *closest* pair it can find within its buffers, so a deeper queue lets
+        # it match tighter pairs at the SAME slop instead of settling for a
+        # near-the-edge match. The actual per-pair left/right stamp delta is
+        # now logged (see report()) so slop can be tightened with real data
+        # once CPU load (the root cause of the drift) is reduced.
         self.sync = ApproximateTimeSynchronizer(
-            [self.left_sub, self.right_sub], queue_size=10, slop=1.5
+            [self.left_sub, self.right_sub], queue_size=30, slop=1.5
         )
         self.sync.registerCallback(self.cb)
 
@@ -65,15 +72,31 @@ class DisparityNode(Node):
         self.bm.setSpeckleRange(32)
 
         self.n = 0
+        # Left/right stamp-drift tracking (ms), reset each report window.
+        self._drift_sum_ms = 0.0
+        self._drift_max_ms = 0.0
+        self._drift_n = 0
         self.timer = self.create_timer(5.0, self.report)
         self.get_logger().info('disparity_node up: /left+/right image_raw -> /disparity')
 
+    @staticmethod
+    def _stamp_ns(stamp):
+        return stamp.sec * 1_000_000_000 + stamp.nanosec
+
     def report(self):
+        if self._drift_n:
+            mean_ms = self._drift_sum_ms / self._drift_n
+            drift = f', stamp drift mean={mean_ms:.0f}ms max={self._drift_max_ms:.0f}ms (slop=1500ms)'
+        else:
+            drift = ''
         self.get_logger().info(
             f'published {self.n} disparity msgs in last 5s '
-            f'(f={self._focal:.2f}, T={self._baseline:.3f})'
+            f'(f={self._focal:.2f}, T={self._baseline:.3f}){drift}'
         )
         self.n = 0
+        self._drift_sum_ms = 0.0
+        self._drift_max_ms = 0.0
+        self._drift_n = 0
 
     def _on_caminfo(self, msg):
         if len(msg.k) >= 1 and msg.k[0] > 0:
@@ -91,6 +114,13 @@ class DisparityNode(Node):
 
     def cb(self, left_msg, right_msg):
         try:
+            # Measure the actual temporal misalignment of this matched pair.
+            dms = abs(self._stamp_ns(left_msg.header.stamp)
+                      - self._stamp_ns(right_msg.header.stamp)) / 1e6
+            self._drift_sum_ms += dms
+            self._drift_max_ms = max(self._drift_max_ms, dms)
+            self._drift_n += 1
+
             l = self.to_mono(left_msg)
             r = self.to_mono(right_msg)
             if l.shape != r.shape:

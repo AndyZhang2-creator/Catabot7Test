@@ -1,13 +1,12 @@
 import rclpy
 from rclpy.node import Node
-from sensor_msgs.msg import Image, CameraInfo
+from sensor_msgs.msg import CameraInfo
 from stereo_msgs.msg import DisparityImage
 from cv_bridge import CvBridge
 import math
 import cv2
 import numpy as np
 from collections import deque
-from message_filters import Subscriber, ApproximateTimeSynchronizer
 from yolo_msgs.msg import DetectionArray  # Replace with the correct message import
 import time
 from std_msgs.msg import Float32MultiArray
@@ -43,18 +42,23 @@ class LeftAndDisparityViewer(Node):
     def __init__(self):
         super().__init__('left_and_disparity_viewer')
 
-        # Subscribers for image and disparity
-        self.left_sub = Subscriber(self, Image, '/left/camera/image_raw')
-        self.disparity_sub = Subscriber(self, DisparityImage, '/disparity')
         self.pub = self.create_publisher(Float32MultiArray, "/output/vec", 10)
 
-        # Time synchronizer for image + disparity
-        self.ts = ApproximateTimeSynchronizer(
-            [self.left_sub, self.disparity_sub],
-            queue_size=5,
-            slop=3
+        # Disparity subscriber (direct — no left/disparity time-sync).
+        # disparity_node.py copies the LEFT frame's header onto every
+        # DisparityImage, so /disparity already carries the left timestamp.
+        # The old code re-synced /disparity against /left/camera/image_raw with
+        # an ApproximateTimeSynchronizer (queue=5, slop=3 s) but never used the
+        # raw left frame for anything. That sync stage only added latency, CPU,
+        # and frame drops (it had to find a left frame within 3 s of each
+        # disparity msg). Subscribing to /disparity directly is exact and
+        # cheaper. (2026-06-23)
+        self.create_subscription(
+            DisparityImage,
+            '/disparity',
+            self.disparity_callback,
+            10
         )
-        self.ts.registerCallback(self.synced_callback)
 
         self.br = CvBridge()
 
@@ -146,8 +150,10 @@ class LeftAndDisparityViewer(Node):
         self.detections_buffer.append((self._stamp_to_ns(msg.header.stamp), msg))
 
     def _match_detections(self, disp_stamp):
+        """Return (detections_msg, age_sec) for the YOLO message whose stamp is
+        nearest this disparity stamp, or (None, None) if none within max_age."""
         if not self.detections_buffer:
-            return None
+            return None, None
         target_ns = self._stamp_to_ns(disp_stamp)
         max_age_ns = int(self.detections_max_age_sec * 1e9)
         best = None
@@ -157,10 +163,12 @@ class LeftAndDisparityViewer(Node):
             if dt < best_dt:
                 best_dt = dt
                 best = msg
-        return best
+        if best is None:
+            return None, None
+        return best, best_dt / 1e9
 
     # ------------------------------------------------------------------
-    def synced_callback(self, left_msg, disparity_msg):
+    def disparity_callback(self, disparity_msg):
         # GPS always occupies indices 0-6 so the consumer can parse regardless
         # of how many objects are detected this frame
         dataArray = list(self.latest_gps)
@@ -187,7 +195,7 @@ class LeftAndDisparityViewer(Node):
         dh, dw = disparity_image.shape[:2]
 
         # --- Iterate detections --------------------------------------------
-        matched = self._match_detections(disparity_msg.header.stamp)
+        matched, det_age = self._match_detections(disparity_msg.header.stamp)
         if matched is not None:
             detections = matched.detections
             for obj in detections:
@@ -284,9 +292,10 @@ class LeftAndDisparityViewer(Node):
         now = time.monotonic()
         if not hasattr(self, '_last_log') or now - self._last_log > 2.0:
             n_obj = (len(dataArray) - 7) // 7
+            yolo_age = 'none' if det_age is None else '{:.2f}s'.format(det_age)
             self.get_logger().info(
-                'pub {} obj(s); fx={:.1f} cx={:.1f} B={:.3f}m proc={:.1f}ms'
-                .format(n_obj, fx, cx, baseline, (end_time - start_time) * 1000.0)
+                'pub {} obj(s); yolo_age={}; fx={:.1f} cx={:.1f} B={:.3f}m proc={:.1f}ms'
+                .format(n_obj, yolo_age, fx, cx, baseline, (end_time - start_time) * 1000.0)
             )
             self._last_log = now
 
