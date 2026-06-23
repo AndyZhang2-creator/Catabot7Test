@@ -47,3 +47,38 @@ Videos/
 # Misc
 *.pdf
 *.gv
+
+# ── Secrets / credentials — NEVER commit ──────────────────────────────────
+# This repo is rooted at the home directory, so credential dotfiles live here.
+.ssh/
+.gnupg/
+.gitconfig
+.netrc
+.npmrc
+.aws/
+.docker/config.json
+.config/gh/
+.claude.json
+.claude/
+.codex/
+.vnc/
+.Xauthority
+
+# ── Home-dir runtime cruft (not secret, just shouldn't be tracked) ─────────
+.bash_history
+.bash_history-*.tmp
+.bash_logout
+.bashrc
+.profile
+.python_history
+.lesshst
+.wget-hsts
+.selected_editor
+.sudo_as_admin_successful
+.xsession-errors
+.config/
+.local/
+.npm/
+.nvm/
+.ros/
+.rviz2/
