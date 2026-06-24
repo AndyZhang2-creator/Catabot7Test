@@ -1,0 +1,7 @@
+ros2 run camera_calibration cameracalibrator \
+  --size=9x6 \
+  --square=0.019 \
+  --approximate=0.3 \
+  --no-service-check \
+  --ros-args --remap /left:=/left/camera/image_raw \
+  --remap /right:=/right/camera/image_raw

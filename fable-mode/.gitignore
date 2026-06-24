@@ -1,0 +1,8 @@
+# Local cruft
+.DS_Store
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# OMC local agent state
+.omc/

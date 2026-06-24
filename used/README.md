@@ -31,6 +31,7 @@ Each file is named YYYY-MM-DD.md and contains software changes, hardware work, a
 | [2026-05-11](2026-05-11.md) | Custom `disparity_node.py` (OpenCV StereoBM, ~1.6 Hz); ArduPilot waypoint + BendyRuler avoidance guide; multi-agent parallel workflow |
 | [2026-05-18](2026-05-18.md) | Pipeline audit + fixes: timestamp-matched YOLO buffer in image_sub_sync, bag QoS keys aligned, disparity slop 0.3s→1.5s; Mission Planner errors diagnosed as wrong (Copter) firmware; MAVROS crash-loop = Pixhawk USB on laptop |
 | [2026-06-23](2026-06-23.md) | Chassis redesign: TPU electronics-bay lid + electromagnet mount (both in progress); bag_manager.py auto-record cycling (60s segments); CLAUDE.md defaults to Fusion GPT-5.5 workflow |
+| [2026-06-24](2026-06-24.md) | Electromagnet control brought up: cloned ros-gpio-control, manual Flask web UI on BCM GPIO 18 (Pi 5 / lgpio backend), deps installed, verified end-to-end; commands.txt electromagnet section |
 
 ## Reference docs (not daily logs)
 

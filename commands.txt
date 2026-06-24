@@ -1,5 +1,5 @@
 # catabot-7 Command Reference
-# Last updated: 2026-04-29
+# Last updated: 2026-06-24
 
 # ── Environment Setup ──────────────────────────────────────────────────────────
 # Always run before any ROS 2 command:
@@ -130,3 +130,11 @@ swapon --show
 
 # Check CPU/memory:
 htop
+
+# ── Electromagnet (GPIO 18, manual) ────────────────────────────────────────────
+# Web ON/OFF control — Flask UI on port 5000, drives BCM GPIO 18 (Pi 5, lgpio).
+# Deps (one time): sudo apt-get install -y python3-gpiozero python3-lgpio python3-flask
+python3 ~/ros-gpio-control/web_gpio_node.py
+# Then open http://<pi-ip>:5000  (button toggles GPIO 18 HIGH=energized / LOW=released)
+# NOTE: GPIO 18 is a 3.3V logic signal only — drive a MOSFET/relay with a flyback
+#       diode across the coil, never the electromagnet coil directly.
