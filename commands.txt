@@ -1,5 +1,5 @@
 # catabot-7 Command Reference
-# Last updated: 2026-06-24
+# Last updated: 2026-06-29
 
 # ── Environment Setup ──────────────────────────────────────────────────────────
 # Always run before any ROS 2 command:
@@ -15,7 +15,8 @@ source ~/camera_ws/install/setup.bash
 tmux attach -t ros2
 
 # tmux windows: Left Camera | Right Camera | Disparity Node | Point Cloud Node |
-#               YOLO | Image Sync | MAVLink GPS | Cam Watchdog | Bag Manager
+#               YOLO | RTD Probe | Image Sync | MAVROS | MAVROS Bridge |
+#               Obstacle Pub | Cam Watchdog | Bag Manager
 
 # ── Camera Nodes ───────────────────────────────────────────────────────────────
 # Left camera (device /dev/video29):
@@ -53,6 +54,10 @@ ros2 topic hz /right/camera/image_raw
 ros2 topic echo /bag/status
 ros2 topic echo /mavlink/gps
 ros2 topic echo /output/vec
+# /output/vec layout:
+#   indices 0-6: GPS [lat, lon, alt, heading, speed, fix_type, sats]
+#   index 7: Atlas EZO-RTD temperature in Celsius
+#   indices 8+: per-object blocks of 7 floats
 
 # ── Camera Watchdog ────────────────────────────────────────────────────────────
 # Runs automatically in tmux "Cam Watchdog" window.
@@ -131,10 +136,87 @@ swapon --show
 # Check CPU/memory:
 htop
 
-# ── Electromagnet (GPIO 18, manual) ────────────────────────────────────────────
+# ── Electromagnet (GPIO 18, manual + ROS) ──────────────────────────────────────
 # Web ON/OFF control — Flask UI on port 5000, drives BCM GPIO 18 (Pi 5, lgpio).
 # Deps (one time): sudo apt-get install -y python3-gpiozero python3-lgpio python3-flask
 python3 ~/ros-gpio-control/web_gpio_node.py
 # Then open http://<pi-ip>:5000  (button toggles GPIO 18 HIGH=energized / LOW=released)
+# ROS controls while web_gpio_node.py is running:
+ros2 topic pub --once /electromagnet/command std_msgs/msg/Bool "{data: true}"   # energize
+ros2 topic pub --once /electromagnet/command std_msgs/msg/Bool "{data: false}"  # release
+ros2 service call /electromagnet/set std_srvs/srv/SetBool "{data: true}"
+ros2 service call /electromagnet/toggle std_srvs/srv/Trigger "{}"
+ros2 topic echo /electromagnet/state
+# Code checks after editing:
+(cd ~/ros-gpio-control && python3 -m unittest -v test_web_gpio_node.py)
 # NOTE: GPIO 18 is a 3.3V logic signal only — drive a MOSFET/relay with a flyback
 #       diode across the coil, never the electromagnet coil directly.
+
+# ── Atlas Scientific EZO-RTD Temperature Probe (UART, auto-started) ─────────────
+# ROS 2 node for the EZO-RTD on a non-isolated carrier, wired to the Pi 5 hardware
+# UART. Publishes /atlas/rtd/temperature (sensor_msgs/Temperature, Celsius) and
+# /atlas/rtd/raw (std_msgs/Float64), and prints every reading + chip info/voltage/
+# calibration/scale to the terminal. start_ros.sh runs it in tmux window "RTD Probe".
+# image_sub_sync.py folds the latest temperature into /output/vec index 7.
+#
+# Carrier (5 pads) -> Pi 5:
+#   GND -> GND (pin 6) | VCC -> 3.3V (pin 1, NOT 5V)
+#   carrier TX -> GPIO15/RXD (pin 10) | carrier RX -> GPIO14/TXD (pin 8) | N/C -> unused
+#
+# ONE-TIME PREREQUISITE: enable the GPIO14/15 UART, then reboot.
+# NOTE (Pi 5): enable_uart=1 alone is NOT enough — it only brings up the debug-connector
+# UART (/dev/ttyAMA10). The GPIO14/15 UART needs the explicit uart0 overlay, which
+# creates /dev/ttyAMA0. /dev/serial0 may not exist on this Ubuntu image; the node
+# tries /dev/serial0 first, then falls back to /dev/ttyAMA0:
+#   sudo sh -c 'grep -q "^enable_uart=1" /boot/firmware/config.txt || printf "\n# EZO-RTD UART on GPIO14/15\nenable_uart=1\n" >> /boot/firmware/config.txt'
+#   sudo sh -c 'grep -q "^dtoverlay=uart0" /boot/firmware/config.txt || printf "\n# EZO-RTD: GPIO14/15 UART (Pi 5 needs the explicit overlay)\ndtoverlay=uart0\n" >> /boot/firmware/config.txt'
+#   sudo reboot
+# After reboot, confirm the port exists:
+ls -l /dev/ttyAMA0 /dev/serial0 2>/dev/null || true
+#
+# Run the node:
+export FASTRTPS_DEFAULT_PROFILES_FILE=/home/catabot-7/fastdds_udp.xml
+source /opt/ros/jazzy/setup.bash
+source ~/camera_ws/install/setup.bash
+python3 ~/atlas_rtd_node.py
+#
+# Optional params: -p port:=/dev/serial0 -p baud:=9600 -p publish_rate_hz:=1.0 -p startup_samples:=5
+# Inspect from another (sourced) terminal:
+ros2 topic echo /atlas/rtd/temperature
+ros2 topic echo /atlas/rtd/raw
+# Known-good verification after wiring fix:
+#   `i` raw UART returned `?I,RTD,2.14`
+#   `R` raw UART returned live temperature values
+#   `ros2 topic echo --once /atlas/rtd/temperature` returned frame_id `atlas_rtd`
+#   with temperature around 22-25 C during the 2026-06-29 bench test.
+#
+# Code checks after editing the probe node:
+python3 -m py_compile ~/atlas_rtd_node.py ~/test_atlas_rtd_node.py
+python3 -m unittest -v test_atlas_rtd_node.py
+#
+# If the node opens /dev/ttyAMA0 but prints "No reply from EZO-RTD", check raw UART.
+# Expected when healthy: ASCII bytes for at least one of these commands.
+python3 - <<'PY'
+import time, serial
+ser = serial.Serial('/dev/ttyAMA0', 9600, bytesize=serial.EIGHTBITS,
+                    parity=serial.PARITY_NONE, stopbits=serial.STOPBITS_ONE,
+                    timeout=0.1)
+try:
+    for cmd in (b'i\r', b'R\r'):
+        ser.reset_input_buffer()
+        ser.write(cmd)
+        ser.flush()
+        deadline = time.time() + 2.0
+        buf = bytearray()
+        while time.time() < deadline:
+            chunk = ser.read(ser.in_waiting or 1)
+            if chunk:
+                buf.extend(chunk)
+            else:
+                time.sleep(0.02)
+        print(cmd.decode().strip(), repr(bytes(buf)))
+finally:
+    ser.close()
+PY
+# If both commands print b'', recheck shared GND, 3.3V power, TX/RX crossover,
+# and that the EZO-RTD circuit is in UART mode rather than I2C mode.

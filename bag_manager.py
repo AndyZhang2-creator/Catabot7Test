@@ -38,6 +38,8 @@ TOPICS = [
     '/disparity',
     '/yolo/detections',
     '/mavlink/gps',
+    '/atlas/rtd/temperature',
+    '/atlas/rtd/raw',
     '/output/vec',
 ]
 

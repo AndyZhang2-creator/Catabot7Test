@@ -55,6 +55,14 @@ tmux send-keys -t $SESSION:"YOLO" "while true; do docker run --rm --network host
 
 sleep 2
 
+# RTD temperature probe — Atlas EZO-RTD on Pi GPIO14/15 UART (/dev/ttyAMA0)
+# Publishes /atlas/rtd/temperature and /atlas/rtd/raw; image_sub_sync.py folds
+# the latest Celsius reading into /output/vec index 7.
+tmux new-window -t $SESSION -n "RTD Probe" bash
+tmux send-keys -t $SESSION:"RTD Probe" "sg dialout -c 'while true; do bash -lc \"export FASTRTPS_DEFAULT_PROFILES_FILE=/home/catabot-7/fastdds_udp.xml && source /opt/ros/jazzy/setup.bash && source /home/catabot-7/camera_ws/install/setup.bash && python3 /home/catabot-7/atlas_rtd_node.py\"; echo \[rtd\] restarting in 5s...; sleep 5; done'" Enter
+
+sleep 2
+
 # Image sync node (auto-restart on crash)
 tmux new-window -t $SESSION -n "Image Sync" bash
 tmux send-keys -t $SESSION:"Image Sync" "export FASTRTPS_DEFAULT_PROFILES_FILE=/home/catabot-7/fastdds_udp.xml && source /opt/ros/jazzy/setup.bash && source camera_ws/install/setup.bash && while true; do python3 /home/catabot-7/image_sub_sync.py; echo '[image sync] restarting in 5s...'; sleep 5; done" Enter

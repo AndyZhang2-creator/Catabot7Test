@@ -110,13 +110,15 @@ python3 ~/mavlink_gps_node.py
 /dev/ttyACM0 (Pixhawk, 115200) → mavlink_gps_node.py → /mavlink/gps
                                                        → /dev/ttyUSB0 (915MHz radio forward)
 
-/left/camera/image_raw + /disparity + /yolo/detections + /mavlink/gps
+/left/camera/image_raw + /disparity + /yolo/detections + /mavlink/gps + /atlas/rtd/temperature
     → image_sub_sync.py → /output/vec (Float32MultiArray)
 ```
 
 ### `/output/vec` message layout
 
 Indices 0–6 are always GPS: `[lat, lon, alt, heading, speed, fix_type, sats]`
+
+Index 7 is the Atlas EZO-RTD temperature in Celsius.
 
 Per detected object (7 floats each, appended): `[depth, angleX, ObjWidth, collide, ObjSide, angleLeft, angleRight]`
 

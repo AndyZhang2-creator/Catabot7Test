@@ -1,6 +1,6 @@
 import rclpy
 from rclpy.node import Node
-from sensor_msgs.msg import CameraInfo
+from sensor_msgs.msg import CameraInfo, Temperature
 from stereo_msgs.msg import DisparityImage
 from cv_bridge import CvBridge
 import math
@@ -10,6 +10,9 @@ from collections import deque
 from yolo_msgs.msg import DetectionArray  # Replace with the correct message import
 import time
 from std_msgs.msg import Float32MultiArray
+
+STATE_PREFIX = 8
+OBJ_STRIDE = 7
 
 # ----------------------------------------------------------------------------
 # Math notes (audited 2026-05-13)
@@ -116,6 +119,15 @@ class LeftAndDisparityViewer(Node):
             10
         )
 
+        # Atlas EZO-RTD temperature probe. /output/vec index 7 is Celsius.
+        self.latest_rtd_temp_c = math.nan
+        self.create_subscription(
+            Temperature,
+            '/atlas/rtd/temperature',
+            self.rtd_callback,
+            10
+        )
+
     # ------------------------------------------------------------------
     def camera_info_callback(self, msg):
         # K = [fx, 0, cx, 0, fy, cy, 0, 0, 1]
@@ -141,6 +153,9 @@ class LeftAndDisparityViewer(Node):
     def gps_callback(self, msg):
         if len(msg.data) == 7:
             self.latest_gps = list(msg.data)
+
+    def rtd_callback(self, msg):
+        self.latest_rtd_temp_c = float(msg.temperature)
 
     @staticmethod
     def _stamp_to_ns(stamp):
@@ -169,9 +184,11 @@ class LeftAndDisparityViewer(Node):
 
     # ------------------------------------------------------------------
     def disparity_callback(self, disparity_msg):
-        # GPS always occupies indices 0-6 so the consumer can parse regardless
-        # of how many objects are detected this frame
+        # State always occupies indices 0-7 so consumers can parse regardless
+        # of how many objects are detected this frame:
+        # [lat, lon, alt, heading, speed, fix_type, sats, rtd_temp_c]
         dataArray = list(self.latest_gps)
+        dataArray.append(float(self.latest_rtd_temp_c))
 
         start_time = time.process_time()
 
@@ -272,8 +289,8 @@ class LeftAndDisparityViewer(Node):
                 else:
                     collide = 3.0
 
-                # Add to data array (DO NOT change layout — downstream
-                # obstacle_publisher.py depends on this 7-float schema).
+                # Add to data array. Downstream obstacle_publisher.py depends
+                # on objects remaining 7 floats wide after the fixed prefix.
                 dataArray.append(float(depth))
                 dataArray.append(float(angleX))
                 dataArray.append(float(ObjWidth))
@@ -291,11 +308,12 @@ class LeftAndDisparityViewer(Node):
         # Throttle log to once per ~2s to avoid flooding.
         now = time.monotonic()
         if not hasattr(self, '_last_log') or now - self._last_log > 2.0:
-            n_obj = (len(dataArray) - 7) // 7
+            n_obj = (len(dataArray) - STATE_PREFIX) // OBJ_STRIDE
             yolo_age = 'none' if det_age is None else '{:.2f}s'.format(det_age)
+            rtd = 'nan' if math.isnan(self.latest_rtd_temp_c) else '{:.2f}C'.format(self.latest_rtd_temp_c)
             self.get_logger().info(
-                'pub {} obj(s); yolo_age={}; fx={:.1f} cx={:.1f} B={:.3f}m proc={:.1f}ms'
-                .format(n_obj, yolo_age, fx, cx, baseline, (end_time - start_time) * 1000.0)
+                'pub {} obj(s); yolo_age={}; rtd={}; fx={:.1f} cx={:.1f} B={:.3f}m proc={:.1f}ms'
+                .format(n_obj, yolo_age, rtd, fx, cx, baseline, (end_time - start_time) * 1000.0)
             )
             self._last_log = now
 
@@ -303,9 +321,14 @@ class LeftAndDisparityViewer(Node):
 def main(args=None):
     rclpy.init(args=args)
     node = LeftAndDisparityViewer()
-    rclpy.spin(node)
-    node.destroy_node()
-    rclpy.shutdown()
+    try:
+        rclpy.spin(node)
+    except (KeyboardInterrupt, rclpy.executors.ExternalShutdownException):
+        pass
+    finally:
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
 
 
 if __name__ == '__main__':

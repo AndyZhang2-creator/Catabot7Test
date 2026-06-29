@@ -11,6 +11,8 @@
 #   /disparity                          RELIABLE, VOLATILE
 #   /yolo/detections                    BEST_EFFORT, VOLATILE
 #   /mavlink/gps                        BEST_EFFORT, VOLATILE
+#   /atlas/rtd/temperature              RELIABLE, VOLATILE
+#   /atlas/rtd/raw                      RELIABLE, VOLATILE
 #   /output/vec                         RELIABLE, VOLATILE
 /left/camera/image_raw/compressed:
   reliability: reliable
@@ -44,6 +46,16 @@
   depth: 10
 /mavlink/gps:
   reliability: best_effort
+  durability: volatile
+  history: keep_last
+  depth: 10
+/atlas/rtd/temperature:
+  reliability: reliable
+  durability: volatile
+  history: keep_last
+  depth: 10
+/atlas/rtd/raw:
+  reliability: reliable
   durability: volatile
   history: keep_last
   depth: 10

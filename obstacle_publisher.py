@@ -9,7 +9,8 @@ block more directions.
 
 /output/vec layout (consumed, not changed):
   [0..6]      GPS: lat, lon, alt, heading, speed, fix_type, sats
-  [7..7+7n]   per-object 7-floats: depth, angleX, ObjWidth, collide,
+  [7]         Atlas EZO-RTD temperature, Celsius
+  [8..8+7n]   per-object 7-floats: depth, angleX, ObjWidth, collide,
               ObjSide, angleLeft, angleRight  (radians, positive = right)
 """
 
@@ -21,7 +22,8 @@ from rclpy.qos import qos_profile_sensor_data
 from std_msgs.msg import Float32MultiArray
 from sensor_msgs.msg import LaserScan
 
-GPS_PREFIX = 7
+LEGACY_GPS_PREFIX = 7
+STATE_PREFIX = 8
 OBJ_STRIDE = 7
 
 ANGLE_MIN = -1.31      # -75°
@@ -66,8 +68,13 @@ class ObstaclePublisher(Node):
         ranges = [RANGE_MAX + 1.0] * self._num_bins
 
         data = self._latest
-        if len(data) > GPS_PREFIX:
-            i = GPS_PREFIX
+        if len(data) > LEGACY_GPS_PREFIX:
+            # Current layout starts objects at index 8. Keep index 7 support
+            # so old bags recorded before the RTD field still replay.
+            if len(data) >= STATE_PREFIX and (len(data) - STATE_PREFIX) % OBJ_STRIDE == 0:
+                i = STATE_PREFIX
+            else:
+                i = LEGACY_GPS_PREFIX
             while i + OBJ_STRIDE <= len(data):
                 depth = data[i]
                 angle_left = data[i + 5]
