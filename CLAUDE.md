@@ -25,6 +25,13 @@ For any non-trivial question — research, design calls, architecture decisions,
 - Use it by default even when the user does not say "fusion" or "/fusion".
 - Skip it only for trivial lookups, quick edits, or mechanical tasks where a panel adds no value, or when the user explicitly asks for a different fusion variant (`fusion-opus4.8`, `fusion-3`) or for no fusion at all.
 
+## Default Humanizing: humanizer skill
+
+When producing **prose meant for a human to read** — log/README entries, commit messages, docs, PR descriptions, explanations, or any multi-sentence written content — **apply the `humanizer` skill by default** (installed at `.claude/skills/humanizer/`). Invoke it via the Skill tool with `skill: "humanizer"`, or apply its rules inline, without waiting to be asked. It strips AI-writing tells: em-dash overuse, rule-of-three, inflated symbolism, promotional language, vague attributions, negative parallelisms, and filler.
+
+- Use it by default even when the user does not say "humanize" or "/humanizer".
+- Skip it for code, config, commands, terminal output, and short factual/status replies where rewriting adds no value, or when the user asks for raw/unedited text.
+
 ## System Context
 
 This is a Raspberry Pi running ROS 2 Jazzy (headless — no display server). The system uses tmux for all background processes. The primary ROS 2 workspace is `~/camera_ws`.
