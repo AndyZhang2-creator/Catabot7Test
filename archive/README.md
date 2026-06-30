@@ -2,8 +2,11 @@
 
 Retired files, moved here on 2026-06-30 to declutter the repo root. Nothing in
 this folder is referenced by `start_ros.sh`, `commands.txt`, or any node in the
-live pipeline. Kept (not deleted) so old behavior and calibration data stay
-recoverable.
+live pipeline. Kept, not deleted, so old behavior, diagnostics, and calibration
+data stay recoverable.
+
+The repo root intentionally keeps only live startup scripts, active ROS nodes,
+core config, command references, and manual helpers.
 
 The active GPS path is MAVROS (`start_mavros.sh` + `mavros_gps_bridge.py`). The
 standalone `mavlink_gps_node.py` was deliberately **left in the repo root** as a
@@ -32,6 +35,31 @@ Early experimental nodes, all superseded by `image_sub_sync.py`.
   parameter dumps; obsolete since the switch to the custom `disparity_node.py`
 - `install_geographiclib_datasets.sh.1` — duplicate download of the installer
   (the live copy is `~/install_geographiclib_datasets.sh`)
+- `root-package.xml` — stale/incomplete root-level ROS package manifest
+- `ros2-run-camera-calibration.txt` — one-off stereo calibration command scratch
+
+## diagnostics/
+Old manual debug utilities that are not part of boot or the maintained command
+reference.
+
+- `camera_stream.py` — MJPEG browser view for left/right camera topics
+- `dataSub.py` — `/output/vec` debug subscriber/printer
+- `view_image.py` — OpenCV window for the left camera topic
+
+## logs/
+Old runtime logs moved out of the root. Future boot logs may recreate
+`~/ros_startup.log` because crontab appends there.
+
+- `left_camera.log`
+- `left_camera_cron.log`
+- `ros_startup.log`
+
+## build_artifacts/
+Ignored generated output from older root-level experiments.
+
+- `home_root_colcon_2026-06-30/` — old root-level `build/`, `install/`, and
+  `log/` directories
+- `python_cache_2026-06-30/` — old root-level `__pycache__/`
 
 ## data/
 Build/test artifacts and calibration archives. The tarballs, zip, pdf, and gv
