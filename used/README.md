@@ -33,7 +33,7 @@ Each file is named YYYY-MM-DD.md and contains software changes, hardware work, a
 | [2026-06-23](2026-06-23.md) | Chassis redesign: TPU electronics-bay lid + electromagnet mount (both in progress); bag_manager.py auto-record cycling (60s segments); CLAUDE.md defaults to Fusion GPT-5.5 workflow |
 | [2026-06-24](2026-06-24.md) | Electromagnet control brought up: cloned ros-gpio-control, manual Flask web UI on BCM GPIO 18 (Pi 5 / lgpio backend), deps installed, verified end-to-end; commands.txt electromagnet section |
 | [2026-06-29](2026-06-29.md) | Atlas EZO-RTD probe fixed, auto-started, recorded, and folded into `/output/vec` index 7; electromagnet node gained ROS topic/service control while keeping the web UI |
-| [2026-06-30](2026-06-30.md) | Repository cleanup: archived unused diagnostics, scratch config, logs, and root-level generated build output while keeping live startup paths stable |
+| [2026-06-30](2026-06-30.md) | Repository cleanup; YOLOv8n CPU speed/stability pass with Jazzy container, 320px/no tracking, RGB888 cameras, and rectified disparity fusion |
 
 ## Reference docs (not daily logs)
 

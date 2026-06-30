@@ -129,8 +129,10 @@ Index 7 is the Atlas EZO-RTD temperature in Celsius.
 
 Per detected object (7 floats each, appended): `[depth, angleX, ObjWidth, collide, ObjSide, angleLeft, angleRight]`
 
-- **depth**: `(focal_length=2320 × baseline=0.06m) / disparity`
-- **angleX**: `atan((x_center − 319.5) / 432.46)` — horizontal angle from image center
+Disparity is computed on **rectified** images (`disparity_node.py` runs `cv2.remap` before StereoBM), so the disparity map is in the rectified-left frame and `Z = f·B/d` holds with no offset. YOLO runs on the raw left image, so its boxes are mapped raw→rectified (`cv2.undistortPoints`) before sampling disparity. Bearings/widths stay in the raw frame.
+
+- **depth**: `(fx_rect=574.107 × baseline=0.05898m) / disparity` — `fx_rect`/baseline come from the rectified P matrices (`DisparityImage.f`/`.t`)
+- **angleX**: `atan((x_center − cx_raw=388.985) / fx_raw=541.088)` — horizontal angle from image center, raw-left frame
 - **collide**: `1` = collision risk (depth < 6m, distance from center ≤ 0.4m), `0` = safe, `3` = far
 
 ### Key Source Files

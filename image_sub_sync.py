@@ -15,26 +15,32 @@ STATE_PREFIX = 8
 OBJ_STRIDE = 7
 
 # ----------------------------------------------------------------------------
-# Math notes (audited 2026-05-13)
+# Math notes (audited 2026-06-30 — RECTIFIED pipeline)
 #
-# Depth (pin-hole stereo, rectified): Z = f_px * B / disparity_px
-#   f_px  = horizontal focal length in pixels of the left camera (NOT the
-#           DisparityImage.f field, which is currently hard-coded to 2320 by
-#           disparity_node.py and is wrong for this 800x600 IMX219). We read
-#           fx from /left/camera/camera_info.
-#   B     = stereo baseline in metres. We take the larger of
-#           DisparityImage.t (currently 0.06 m, set by disparity_node.py) and
-#           the value derived from the rectified P matrix of the right camera
-#           (P[0,3] = -fx*B). On this rig both give ~0.06 m.
+# disparity_node.py now STEREO-RECTIFIES both images before StereoBM, so the
+# disparity map lives in the rectified-left frame and disparity -> 0 at infinity.
+# Two image frames are in play and must not be mixed:
+#   * RAW-left frame  : the YOLO boxes (YOLO runs on /left/camera/image_raw) and
+#                       the raw left intrinsics fx_raw=K[0], cx_raw=K[2].
+#   * RECTIFIED frame : the /disparity map and the rectified intrinsics
+#                       fx_rect=P[0,0]~=574.107, cx_rect=P[0,2]~=417.638.
 #
-# Horizontal angle of a pixel column x (radians, +ve to the right):
-#   angle(x) = atan((x - cx) / fx)
+# Depth (pin-hole stereo, rectified): Z = fx_rect * B / disparity_px
+#   fx_rect = DisparityImage.f (disparity_node sets it to P_left[0,0]); fall
+#             back to our cached P_left[0,0] if the field is missing.
+#   B       = DisparityImage.t = -P_right[0,3]/P_right[0,0] ~= 0.05898 m.
+#   NO disparity-offset term is needed because the images are rectified. On raw
+#   images depth would saturate near fx*B/(cx_L - cx_R) ~= 3 m — that was the bug.
+#   The ROI must be sampled at the RECTIFIED location of the box, so we map the
+#   raw YOLO box into the rectified frame (cv2.undistortPoints with the left
+#   K,D,R,P) before indexing /disparity. See _raw_to_rect.
 #
-# Lateral offset (metres) of a point at depth Z and horizontal angle a:
-#   lateral = Z * tan(a)  =  Z * (x - cx) / fx
-#
-# Object width (metres) at depth Z spanning [xmin, xmax]:
-#   W = Z * (xmax - xmin) / fx
+# Bearing / width / lateral stay in the RAW-left frame (raw fx,cx), consistent
+# with the YOLO boxes. Bearing is depth-independent and Z is metric, so pairing a
+# raw-frame bearing with a rectified-frame depth is correct:
+#   angle(x) = atan((x - cx_raw) / fx_raw)              # radians, +ve right
+#   lateral  = Z * tan(angle) = Z * (x - cx_raw) / fx_raw
+#   W        = Z * (xmax - xmin) / fx_raw                # object width, metres
 #
 # Disparity inside the bbox: we use the MEDIAN of valid (>0, non-NaN, within
 # [min_disparity, max_disparity]) pixels. Mean/max are dominated by speckle.
@@ -66,14 +72,33 @@ class LeftAndDisparityViewer(Node):
         self.br = CvBridge()
 
         # --- Camera intrinsics ---------------------------------------------
-        # Defaults from /home/catabot-7/.ros/camera_info/imx219__*_800x600.yaml
-        # (raw, unrectified K matrix of the left camera). Disparity is computed
-        # on the raw images by disparity_node.py, so we use the raw K here.
-        # These are overwritten as soon as the first CameraInfo arrives.
-        self.fx = 541.08816
-        self.fy = 542.11472
-        self.cx = 388.98497
-        self.cy = 298.756
+        # Disparity is computed on RECTIFIED images by disparity_node.py, so
+        # depth uses the RECTIFIED focal (P[0,0]) and the disparity map lives in
+        # the rectified-left frame. YOLO still runs on the RAW left image, so its
+        # boxes are mapped raw->rectified before indexing the disparity map (see
+        # _raw_to_rect). Bearings/widths stay in the raw frame (raw K).
+        # Defaults below come from
+        # /home/catabot-7/.ros/camera_info/imx219__*_80000_*_800x600.yaml (left)
+        # and are overwritten as soon as the first CameraInfo arrives.
+        self.fx_raw = 541.08816
+        self.fy_raw = 542.11472
+        self.cx_raw = 388.98497
+        self.cy_raw = 298.756
+        self.fx_rect = 574.10668    # P_left[0,0]
+        self.cx_rect = 417.63829    # P_left[0,2]
+        # Raw left K, D and the left rectification R, P — used to map raw YOLO
+        # box pixels into the rectified frame via cv2.undistortPoints.
+        self.K_l = np.array([[541.08816, 0.0, 388.98497],
+                             [0.0, 542.11472, 298.756],
+                             [0.0, 0.0, 1.0]], dtype=np.float64)
+        self.D_l = np.array([-0.008823, 0.021767, -0.000008, 0.001528, 0.0],
+                            dtype=np.float64)
+        self.R_l = np.array([[0.99910459, 0.00522773, -0.04198446],
+                             [-0.00525553, 0.99998604, -0.00055172],
+                             [0.04198099, 0.00077188, 0.99911811]], dtype=np.float64)
+        self.P_l = np.array([[574.10668, 0.0, 417.63829, 0.0],
+                             [0.0, 574.10668, 296.42923, 0.0],
+                             [0.0, 0.0, 1.0, 0.0]], dtype=np.float64)
         self.img_w = 800
         self.img_h = 600
         self.cam_info_ready = False
@@ -84,16 +109,16 @@ class LeftAndDisparityViewer(Node):
             10
         )
 
-        # Stereo baseline (m). disparity_node.py publishes 0.06 in
-        # DisparityImage.t; we trust it as the physical baseline but clamp
-        # to a sane range so a missing value can't poison depth.
-        self.baseline_default = 0.06
+        # Stereo baseline (m). disparity_node.py publishes the rectified
+        # baseline -P_right[0,3]/P_right[0,0] (~0.05898) in DisparityImage.t; we
+        # trust it but clamp to a sane range so a missing value can't poison depth.
+        self.baseline_default = 0.05898
 
         # Collision logic thresholds (m)
         self.collide_depth_thresh = 6.0   # nearer than this => check lateral
         self.collide_lateral_thresh = 0.4
 
-        self.get_logger().info('image_sub_sync up: fx={:.2f} cx={:.2f} (defaults, awaiting CameraInfo)'.format(self.fx, self.cx))
+        self.get_logger().info('image_sub_sync up: fx_raw={:.2f} cx_raw={:.2f} fx_rect={:.2f} (defaults, awaiting CameraInfo)'.format(self.fx_raw, self.cx_raw, self.fx_rect))
 
         # YOLO detection subscriber. We buffer recent messages and match the
         # one nearest to each disparity frame's stamp (within max_age). YOLO
@@ -130,25 +155,45 @@ class LeftAndDisparityViewer(Node):
 
     # ------------------------------------------------------------------
     def camera_info_callback(self, msg):
-        # K = [fx, 0, cx, 0, fy, cy, 0, 0, 1]
+        # K = [fx, 0, cx, 0, fy, cy, 0, 0, 1]  (raw, distorted left camera)
+        # P = [fx', 0, cx', 0, 0, fy', cy', 0, 0, 0, 1, 0]  (rectified left)
         try:
             k = msg.k
             if k[0] > 0.0 and k[4] > 0.0:
-                self.fx = float(k[0])
-                self.fy = float(k[4])
-                self.cx = float(k[2])
-                self.cy = float(k[5])
+                self.fx_raw = float(k[0])
+                self.fy_raw = float(k[4])
+                self.cx_raw = float(k[2])
+                self.cy_raw = float(k[5])
+                self.K_l = np.array(k, dtype=np.float64).reshape(3, 3)
+            if len(msg.d) >= 1:
+                self.D_l = np.array(msg.d, dtype=np.float64).reshape(-1)
+            if len(msg.r) == 9:
+                self.R_l = np.array(msg.r, dtype=np.float64).reshape(3, 3)
+            if len(msg.p) == 12 and msg.p[0] > 0.0:
+                self.P_l = np.array(msg.p, dtype=np.float64).reshape(3, 4)
+                self.fx_rect = float(msg.p[0])
+                self.cx_rect = float(msg.p[2])
             if msg.width > 0 and msg.height > 0:
                 self.img_w = int(msg.width)
                 self.img_h = int(msg.height)
             if not self.cam_info_ready:
                 self.get_logger().info(
-                    'CameraInfo received: fx={:.2f} fy={:.2f} cx={:.2f} cy={:.2f} ({}x{})'
-                    .format(self.fx, self.fy, self.cx, self.cy, self.img_w, self.img_h)
+                    'CameraInfo received: fx_raw={:.2f} cx_raw={:.2f} '
+                    'fx_rect={:.2f} cx_rect={:.2f} ({}x{})'
+                    .format(self.fx_raw, self.cx_raw, self.fx_rect,
+                            self.cx_rect, self.img_w, self.img_h)
                 )
                 self.cam_info_ready = True
         except Exception as e:
             self.get_logger().warn('bad CameraInfo: {}'.format(e))
+
+    def _raw_to_rect(self, pts_xy):
+        """Map raw-left pixel coords -> rectified-left pixel coords using the
+        left camera's K, D, R, P. Lets raw YOLO boxes index the rectified
+        disparity map at the right place. pts_xy: iterable of (x, y)."""
+        src = np.asarray(pts_xy, dtype=np.float32).reshape(-1, 1, 2)
+        dst = cv2.undistortPoints(src, self.K_l, self.D_l, R=self.R_l, P=self.P_l)
+        return dst.reshape(-1, 2)
 
     def gps_callback(self, msg):
         if len(msg.data) == 7:
@@ -193,8 +238,12 @@ class LeftAndDisparityViewer(Node):
         start_time = time.process_time()
 
         # --- Effective intrinsics this frame -------------------------------
-        fx = self.fx
-        cx = self.cx
+        # Bearings/widths use RAW left intrinsics (same frame as the YOLO boxes).
+        # Depth uses the RECTIFIED focal the disparity was computed with
+        # (DisparityImage.f, falling back to our cached P_left[0,0]).
+        fx_raw = self.fx_raw
+        cx_raw = self.cx_raw
+        fx_depth = float(disparity_msg.f) if disparity_msg.f and disparity_msg.f > 0 else self.fx_rect
 
         # Baseline: prefer DisparityImage.t if it looks physical (1mm..1m).
         T = float(disparity_msg.t) if disparity_msg.t else 0.0
@@ -206,98 +255,126 @@ class LeftAndDisparityViewer(Node):
         if d_min < 1.0:
             d_min = 1.0  # avoid div-by-zero / infinite depth
 
+        # Avoid decoding the full disparity image when there is no YOLO work
+        # to do. This is a hot path under CPU pressure.
+        matched, det_age = self._match_detections(disparity_msg.header.stamp)
+        if matched is None or not matched.detections:
+            self.pub.publish(Float32MultiArray(data=dataArray))
+            now = time.monotonic()
+            if not hasattr(self, '_last_log') or now - self._last_log > 2.0:
+                age = 'none' if det_age is None else f'{det_age:.2f}s'
+                self.get_logger().info(
+                    f'pub 0 obj(s) | len={len(dataArray)} | yolo_age={age} | '
+                    f'proc={time.process_time() - start_time:.3f}s')
+                self._last_log = now
+            return
+
         # --- Decode disparity image ----------------------------------------
         disparity_raw = self.br.imgmsg_to_cv2(disparity_msg.image, desired_encoding='passthrough')
         disparity_image = np.nan_to_num(disparity_raw, nan=0.0, posinf=0.0, neginf=0.0).astype(np.float32)
         dh, dw = disparity_image.shape[:2]
 
         # --- Iterate detections --------------------------------------------
-        matched, det_age = self._match_detections(disparity_msg.header.stamp)
-        if matched is not None:
-            detections = matched.detections
-            for obj in detections:
-                # YOLO bbox in pixels of the input image (yolo_ros rescales
-                # back to the source image dimensions).
-                x_center = float(obj.bbox.center.position.x)
-                y_center = float(obj.bbox.center.position.y)
-                width = float(obj.bbox.size.x)
-                height = float(obj.bbox.size.y)
+        detections = matched.detections
+        for obj in detections:
+            # YOLO bbox in pixels of the input image (yolo_ros rescales
+            # back to the source image dimensions).
+            x_center = float(obj.bbox.center.position.x)
+            y_center = float(obj.bbox.center.position.y)
+            width = float(obj.bbox.size.x)
+            height = float(obj.bbox.size.y)
 
-                # If the YOLO image is a different size than our disparity
-                # image, rescale (defensive — yolo_ros normally outputs in
-                # source dims so sx=sy=1).
-                sx = dw / float(self.img_w) if self.img_w > 0 else 1.0
-                sy = dh / float(self.img_h) if self.img_h > 0 else 1.0
-                x_center *= sx
-                y_center *= sy
-                width *= sx
-                height *= sy
+            # If the YOLO image is a different size than our disparity
+            # image, rescale (defensive - yolo_ros normally outputs in
+            # source dims so sx=sy=1).
+            sx = dw / float(self.img_w) if self.img_w > 0 else 1.0
+            sy = dh / float(self.img_h) if self.img_h > 0 else 1.0
+            x_center *= sx
+            y_center *= sy
+            width *= sx
+            height *= sy
 
-                xmin = int(max(0, x_center - width / 2.0))
-                ymin = int(max(0, y_center - height / 2.0))
-                xmax = int(min(dw, x_center + width / 2.0))
-                ymax = int(min(dh, y_center + height / 2.0))
-                if xmax <= xmin or ymax <= ymin:
-                    continue
+            # Raw-left bbox extents (bearing/width live in the raw frame).
+            xmin = max(0.0, x_center - width / 2.0)
+            xmax = min(float(dw), x_center + width / 2.0)
+            ymin = max(0.0, y_center - height / 2.0)
+            ymax = min(float(dh), y_center + height / 2.0)
+            if xmax <= xmin or ymax <= ymin:
+                continue
 
-                # --- Disparity stats in ROI ----------------------------
-                roi = disparity_image[ymin:ymax, xmin:xmax]
-                valid_mask = np.isfinite(roi) & (roi >= d_min) & (roi <= d_max)
-                valid = roi[valid_mask]
-                if valid.size >= 4:
-                    disp_value = float(np.median(valid))
-                    depth = (fx * baseline) / disp_value
+            # --- Disparity stats in ROI (RECTIFIED frame) ----------
+            # Disparity is computed on the rectified images, so map the raw
+            # YOLO box into the rectified frame before indexing it (the two
+            # frames differ by ~28 px here). Use the axis-aligned bound of the
+            # mapped corners.
+            rc = self._raw_to_rect([(xmin, ymin), (xmax, ymin),
+                                    (xmax, ymax), (xmin, ymax)])
+            rxmin = int(max(0, math.floor(float(rc[:, 0].min()))))
+            rxmax = int(min(dw, math.ceil(float(rc[:, 0].max()))))
+            rymin = int(max(0, math.floor(float(rc[:, 1].min()))))
+            rymax = int(min(dh, math.ceil(float(rc[:, 1].max()))))
+            if rxmax <= rxmin or rymax <= rymin:
+                continue
+
+            roi = disparity_image[rymin:rymax, rxmin:rxmax]
+            valid_mask = np.isfinite(roi) & (roi >= d_min) & (roi <= d_max)
+            valid = roi[valid_mask]
+            if valid.size >= 4:
+                disp_value = float(np.median(valid))
+                depth = (fx_depth * baseline) / disp_value
+            else:
+                disp_value = 0.0
+                depth = 0.0  # fallback if no valid disparity
+
+            # --- Angles (radians, +ve = right of optical axis) -----
+            # Raw-left frame, consistent with the YOLO box; bearing does not
+            # depend on disparity so rectification does not change it.
+            angleX     = math.atan((x_center - cx_raw) / fx_raw)
+            angleLeft  = math.atan((xmin     - cx_raw) / fx_raw)
+            angleRight = math.atan((xmax     - cx_raw) / fx_raw)
+
+            # ObjSide: 1 = object is to the right of image centre,
+            #          0 = to the left, 0.5 = straddling centre.
+            if xmin >= cx_raw:
+                ObjSide = 1.0
+            elif xmax <= cx_raw:
+                ObjSide = 0.0
+            else:
+                ObjSide = 0.5
+
+            # Object width in metres (small-angle valid, exact for
+            # fronto-parallel object): W = Z * (xmax - xmin) / fx_raw
+            if depth > 0.0:
+                ObjWidth = depth * (xmax - xmin) / fx_raw
+            else:
+                ObjWidth = 0.0
+
+            # --- Collision check (lateral in metres) ---------------
+            if depth > 0.0 and depth < self.collide_depth_thresh:
+                # Lateral offset of the bbox CENTRE at this depth.
+                lateral = abs(depth * math.tan(angleX))
+                # Object also "collides" if the bbox straddles the
+                # optical axis even though its centre is offset.
+                straddles = (xmin <= cx_raw <= xmax)
+                if straddles or lateral <= self.collide_lateral_thresh:
+                    collide = 1.0
                 else:
-                    disp_value = 0.0
-                    depth = 0.0  # fallback if no valid disparity
+                    collide = 0.0
+            elif depth <= 0.0:
+                # No depth estimate -> mark as unknown/far.
+                collide = 3.0
+            else:
+                collide = 3.0
 
-                # --- Angles (radians, +ve = right of optical axis) -----
-                angleX     = math.atan((x_center - cx) / fx)
-                angleLeft  = math.atan((xmin     - cx) / fx)
-                angleRight = math.atan((xmax     - cx) / fx)
-
-                # ObjSide: 1 = object is to the right of image centre,
-                #          0 = to the left, 0.5 = straddling centre.
-                if xmin >= cx:
-                    ObjSide = 1.0
-                elif xmax <= cx:
-                    ObjSide = 0.0
-                else:
-                    ObjSide = 0.5
-
-                # Object width in metres (small-angle valid, exact for
-                # fronto-parallel object): W = Z * (xmax - xmin) / fx
-                if depth > 0.0:
-                    ObjWidth = depth * (xmax - xmin) / fx
-                else:
-                    ObjWidth = 0.0
-
-                # --- Collision check (lateral in metres) ---------------
-                if depth > 0.0 and depth < self.collide_depth_thresh:
-                    # Lateral offset of the bbox CENTRE at this depth.
-                    lateral = abs(depth * math.tan(angleX))
-                    # Object also "collides" if the bbox straddles the
-                    # optical axis even though its centre is offset.
-                    straddles = (xmin <= cx <= xmax)
-                    if straddles or lateral <= self.collide_lateral_thresh:
-                        collide = 1.0
-                    else:
-                        collide = 0.0
-                elif depth <= 0.0:
-                    # No depth estimate -> mark as unknown/far.
-                    collide = 3.0
-                else:
-                    collide = 3.0
-
-                # Add to data array. Downstream obstacle_publisher.py depends
-                # on objects remaining 7 floats wide after the fixed prefix.
-                dataArray.append(float(depth))
-                dataArray.append(float(angleX))
-                dataArray.append(float(ObjWidth))
-                dataArray.append(float(collide))
-                dataArray.append(float(ObjSide))
-                dataArray.append(float(angleLeft))
-                dataArray.append(float(angleRight))
+            # Add to data array. Downstream obstacle_publisher.py depends
+            # on objects remaining 7 floats wide after the fixed prefix.
+            dataArray.append(float(depth))
+            dataArray.append(float(angleX))
+            dataArray.append(float(ObjWidth))
+            dataArray.append(float(collide))
+            dataArray.append(float(ObjSide))
+            dataArray.append(float(angleLeft))
+            dataArray.append(float(angleRight))
 
         # Publish Float32MultiArray
         msg = Float32MultiArray()
@@ -312,8 +389,8 @@ class LeftAndDisparityViewer(Node):
             yolo_age = 'none' if det_age is None else '{:.2f}s'.format(det_age)
             rtd = 'nan' if math.isnan(self.latest_rtd_temp_c) else '{:.2f}C'.format(self.latest_rtd_temp_c)
             self.get_logger().info(
-                'pub {} obj(s); yolo_age={}; rtd={}; fx={:.1f} cx={:.1f} B={:.3f}m proc={:.1f}ms'
-                .format(n_obj, yolo_age, rtd, fx, cx, baseline, (end_time - start_time) * 1000.0)
+                'pub {} obj(s); yolo_age={}; rtd={}; fx_depth={:.1f} cx_raw={:.1f} B={:.4f}m proc={:.1f}ms'
+                .format(n_obj, yolo_age, rtd, fx_depth, cx_raw, baseline, (end_time - start_time) * 1000.0)
             )
             self._last_log = now
 

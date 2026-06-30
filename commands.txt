@@ -20,10 +20,10 @@ tmux attach -t ros2
 
 # ── Camera Nodes ───────────────────────────────────────────────────────────────
 # Left camera (device /dev/video29):
-ros2 run camera_ros camera_node --ros-args --param camera:=1 -r __ns:=/left --param frame_id:=narrow_stereo/left
+ros2 run camera_ros camera_node --ros-args --param camera:=1 --param format:=RGB888 -r __ns:=/left --param frame_id:=narrow_stereo/left
 
 # Right camera (device /dev/video20):
-ros2 run camera_ros camera_node --ros-args --param camera:=0 -r __ns:=/right --param frame_id:=narrow_stereo/right
+ros2 run camera_ros camera_node --ros-args --param camera:=0 --param format:=RGB888 -r __ns:=/right --param frame_id:=narrow_stereo/right
 
 # ── Stereo Processing ──────────────────────────────────────────────────────────
 ros2 run stereo_image_proc disparity_node --ros-args \
@@ -42,10 +42,13 @@ ros2 run stereo_image_proc point_cloud_node --ros-args \
 # ── YOLO (Docker) ──────────────────────────────────────────────────────────────
 docker run --rm --network host \
   -e FASTRTPS_DEFAULT_PROFILES_FILE=/fastdds_udp.xml \
+  -e YOLO_CONFIG_DIR=/tmp/ultralytics \
   -v /home/catabot-7/fastdds_udp.xml:/fastdds_udp.xml \
-  yolo_ros bash -c 'source /opt/ros/humble/setup.bash && source /root/ros2_ws/install/setup.bash && \
+  -v /home/catabot-7/yolo_models:/models \
+  yolo_ros:jazzy-local bash -c 'source /opt/ros/jazzy/setup.bash && source /root/ros2_ws/install/setup.bash && \
   ros2 launch yolo_bringup yolo.launch.py input_image_topic:=/left/camera/image_raw device:=cpu \
-  imgsz_height:=416 imgsz_width:=416 use_debug:=False model:=yolov8n.pt'
+  imgsz_height:=320 imgsz_width:=320 image_reliability:=2 max_det:=50 \
+  use_debug:=False use_tracking:=False model:=/models/yolov8n.pt'
 
 # ── Topic Inspection ───────────────────────────────────────────────────────────
 ros2 topic list

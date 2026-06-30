@@ -12,6 +12,7 @@ __pycache__/
 
 # ML models
 *.pt
+yolo_models/
 
 # Camera calibration data
 calibrationdata/

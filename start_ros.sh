@@ -17,13 +17,13 @@ sleep 1
 tmux new-session -d -s $SESSION -n "Left Camera" bash
 
 # Left camera (auto-restart on crash, waits for device, pauses when /tmp/cameras_paused exists)
-tmux send-keys -t $SESSION:"Left Camera" "export FASTRTPS_DEFAULT_PROFILES_FILE=/home/catabot-7/fastdds_udp.xml && source /opt/ros/jazzy/setup.bash && source camera_ws/install/setup.bash && while true; do while [ -f /tmp/cameras_paused ]; do sleep 1; done; while [ ! -e /dev/video29 ]; do echo '[left camera] waiting for device...'; sleep 2; done; ros2 run camera_ros camera_node --ros-args --param camera:=1 -r __ns:=/left --param frame_id:=narrow_stereo/left; echo '[left camera] restarting in 5s...'; sleep 5; done" Enter
+tmux send-keys -t $SESSION:"Left Camera" "export FASTRTPS_DEFAULT_PROFILES_FILE=/home/catabot-7/fastdds_udp.xml && source /opt/ros/jazzy/setup.bash && source camera_ws/install/setup.bash && while true; do while [ -f /tmp/cameras_paused ]; do sleep 1; done; while [ ! -e /dev/video29 ]; do echo '[left camera] waiting for device...'; sleep 2; done; ros2 run camera_ros camera_node --ros-args --param camera:=1 --param format:=RGB888 -r __ns:=/left --param frame_id:=narrow_stereo/left; echo '[left camera] restarting in 5s...'; sleep 5; done" Enter
 
 sleep 2
 
 # Right camera (auto-restart on crash, waits for device before retrying)
 tmux new-window -t $SESSION -n "Right Camera" bash
-tmux send-keys -t $SESSION:"Right Camera" "export FASTRTPS_DEFAULT_PROFILES_FILE=/home/catabot-7/fastdds_udp.xml && source /opt/ros/jazzy/setup.bash && source camera_ws/install/setup.bash && while true; do while [ -f /tmp/cameras_paused ]; do sleep 1; done; pkill -f 'camera:=0' 2>/dev/null; sleep 1; while [ ! -e /dev/video20 ]; do echo '[right camera] waiting for device...'; sleep 2; done; ros2 run camera_ros camera_node --ros-args --param camera:=0 -r __ns:=/right --param frame_id:=narrow_stereo/right; echo '[right camera] restarting in 5s...'; sleep 5; done" Enter
+tmux send-keys -t $SESSION:"Right Camera" "export FASTRTPS_DEFAULT_PROFILES_FILE=/home/catabot-7/fastdds_udp.xml && source /opt/ros/jazzy/setup.bash && source camera_ws/install/setup.bash && while true; do while [ -f /tmp/cameras_paused ]; do sleep 1; done; while [ ! -e /dev/video20 ]; do echo '[right camera] waiting for device...'; sleep 2; done; ros2 run camera_ros camera_node --ros-args --param camera:=0 --param format:=RGB888 -r __ns:=/right --param frame_id:=narrow_stereo/right; echo '[right camera] restarting in 5s...'; sleep 5; done" Enter
 
 sleep 8
 
@@ -50,8 +50,10 @@ sleep 2
 # sleep 2
 
 # YOLO (docker, auto-restart on crash)
+# Fast CPU profile: image_sub_sync.py consumes /yolo/detections directly, so the
+# tracker is disabled to avoid a second full image conversion path.
 tmux new-window -t $SESSION -n "YOLO" bash
-tmux send-keys -t $SESSION:"YOLO" "while true; do docker run --rm --network host -e FASTRTPS_DEFAULT_PROFILES_FILE=/fastdds_udp.xml -v /home/catabot-7/fastdds_udp.xml:/fastdds_udp.xml yolo_ros bash -c 'source /opt/ros/humble/setup.bash && source /root/ros2_ws/install/setup.bash && ros2 launch yolo_bringup yolo.launch.py input_image_topic:=/left/camera/image_raw device:=cpu imgsz_height:=416 imgsz_width:=416 use_debug:=False model:=yolov8n.pt'; echo '[yolo] restarting in 10s...'; sleep 10; done" Enter
+tmux send-keys -t $SESSION:"YOLO" "while true; do docker run --rm --network host -e FASTRTPS_DEFAULT_PROFILES_FILE=/fastdds_udp.xml -e YOLO_CONFIG_DIR=/tmp/ultralytics -v /home/catabot-7/fastdds_udp.xml:/fastdds_udp.xml -v /home/catabot-7/yolo_models:/models yolo_ros:jazzy-local bash -c 'source /opt/ros/jazzy/setup.bash && source /root/ros2_ws/install/setup.bash && ros2 launch yolo_bringup yolo.launch.py input_image_topic:=/left/camera/image_raw device:=cpu imgsz_height:=320 imgsz_width:=320 image_reliability:=2 max_det:=50 use_debug:=False use_tracking:=False model:=/models/yolov8n.pt'; echo '[yolo] restarting in 10s...'; sleep 10; done" Enter
 
 sleep 2
 
@@ -65,7 +67,7 @@ sleep 2
 
 # Image sync node (auto-restart on crash)
 tmux new-window -t $SESSION -n "Image Sync" bash
-tmux send-keys -t $SESSION:"Image Sync" "export FASTRTPS_DEFAULT_PROFILES_FILE=/home/catabot-7/fastdds_udp.xml && source /opt/ros/jazzy/setup.bash && source camera_ws/install/setup.bash && while true; do python3 /home/catabot-7/image_sub_sync.py; echo '[image sync] restarting in 5s...'; sleep 5; done" Enter
+tmux send-keys -t $SESSION:"Image Sync" "export FASTRTPS_DEFAULT_PROFILES_FILE=/home/catabot-7/fastdds_udp.xml && source /opt/ros/jazzy/setup.bash && source camera_ws/install/setup.bash && source /home/catabot-7/ros2_yolo_msg_ws/install/setup.bash && while true; do python3 /home/catabot-7/image_sub_sync.py; echo '[image sync] restarting in 5s...'; sleep 5; done" Enter
 
 sleep 2
 
@@ -100,4 +102,4 @@ sleep 2
 # ros2 service call /bag/play/start   std_srvs/srv/Trigger
 # ros2 service call /bag/play/stop    std_srvs/srv/Trigger
 tmux new-window -t $SESSION -n "Bag Manager" bash
-tmux send-keys -t $SESSION:"Bag Manager" "export FASTRTPS_DEFAULT_PROFILES_FILE=/home/catabot-7/fastdds_udp.xml && source /opt/ros/jazzy/setup.bash && source /home/catabot-7/camera_ws/install/setup.bash && source /home/catabot-7/ros2_yolo_msg_ws/install/setup.bash && while true; do python3 /home/catabot-7/bag_manager.py; echo '[bag manager] restarting in 5s...'; sleep 5; done" Enter
+tmux send-keys -t $SESSION:"Bag Manager" "export FASTRTPS_DEFAULT_PROFILES_FILE=/home/catabot-7/fastdds_udp.xml && source /opt/ros/jazzy/setup.bash && source /home/catabot-7/camera_ws/install/setup.bash && source /home/catabot-7/ros2_yolo_msg_ws/install/setup.bash && while true; do python3 /home/catabot-7/bag_manager.py --ros-args -p auto_record:=False; echo '[bag manager] restarting in 5s...'; sleep 5; done" Enter

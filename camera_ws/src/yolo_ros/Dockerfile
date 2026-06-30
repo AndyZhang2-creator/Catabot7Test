@@ -11,8 +11,16 @@ RUN apt-get update
 RUN apt-get -y --quiet --no-install-recommends install python3 python3-pip
 RUN rosdep install --from-paths src --ignore-src -r -y
 
+# Install CPU-only PyTorch first. The default PyPI torch wheels pull CUDA
+# runtime packages on aarch64, which bloats this Raspberry Pi image.
 RUN if [ "$(lsb_release -rs)" = "24.04" ] || [ "$(lsb_release -rs)" = "24.10" ]; then \
-    pip3 install -r src/requirements.txt --break-system-packages --ignore-installed; \
+    pip3 install torch==2.12.1+cpu torchvision==0.27.1+cpu --index-url https://download.pytorch.org/whl/cpu --break-system-packages; \
+    else \
+    pip3 install torch==2.12.1+cpu torchvision==0.27.1+cpu --index-url https://download.pytorch.org/whl/cpu; \
+    fi
+
+RUN if [ "$(lsb_release -rs)" = "24.04" ] || [ "$(lsb_release -rs)" = "24.10" ]; then \
+    pip3 install -r src/requirements.txt --break-system-packages; \
     else \
     pip3 install -r src/requirements.txt; \
     fi
