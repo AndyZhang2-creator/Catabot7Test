@@ -65,6 +65,16 @@ tmux send-keys -t $SESSION:"RTD Probe" "sg dialout -c 'while true; do bash -lc \
 
 sleep 2
 
+# Dissolved oxygen probe — Atlas EZO-DO on Pi I2C-1 (/dev/i2c-1, address 0x61)
+# Publishes /atlas/do/mg_l and /atlas/do/percent_saturation; consumes
+# /atlas/rtd/temperature for temperature compensation if the RTD probe is up.
+# Wrapped in 'sg i2c' so the node has access to /dev/i2c-1 regardless of how
+# groups are inherited (same reasoning as 'sg dialout' for the serial nodes).
+tmux new-window -t $SESSION -n "DO Probe" bash
+tmux send-keys -t $SESSION:"DO Probe" "sg i2c -c 'while true; do bash -lc \"export FASTRTPS_DEFAULT_PROFILES_FILE=/home/catabot-7/fastdds_udp.xml && source /opt/ros/jazzy/setup.bash && source /home/catabot-7/camera_ws/install/setup.bash && python3 /home/catabot-7/atlas_do_node.py\"; echo \[do\] restarting in 5s...; sleep 5; done'" Enter
+
+sleep 2
+
 # Image sync node (auto-restart on crash)
 tmux new-window -t $SESSION -n "Image Sync" bash
 tmux send-keys -t $SESSION:"Image Sync" "export FASTRTPS_DEFAULT_PROFILES_FILE=/home/catabot-7/fastdds_udp.xml && source /opt/ros/jazzy/setup.bash && source camera_ws/install/setup.bash && source /home/catabot-7/ros2_yolo_msg_ws/install/setup.bash && while true; do python3 /home/catabot-7/image_sub_sync.py; echo '[image sync] restarting in 5s...'; sleep 5; done" Enter
@@ -87,6 +97,21 @@ sleep 2
 # Obstacle publisher — /output/vec → /mavros/obstacle/send (LaserScan) for ArduPilot BendyRuler
 tmux new-window -t $SESSION -n "Obstacle Pub" bash
 tmux send-keys -t $SESSION:"Obstacle Pub" "export FASTRTPS_DEFAULT_PROFILES_FILE=/home/catabot-7/fastdds_udp.xml && source /opt/ros/jazzy/setup.bash && source ~/camera_ws/install/setup.bash && while true; do python3 /home/catabot-7/obstacle_publisher.py; echo '[obstacle pub] restarting in 5s...'; sleep 5; done" Enter
+
+sleep 2
+
+# AprilTag dock detector — finds the dock tag on the larger ASV in the left
+# camera feed, publishes its pose on /apriltag/dock/detection.
+tmux new-window -t $SESSION -n "AprilTag Dock" bash
+tmux send-keys -t $SESSION:"AprilTag Dock" "export FASTRTPS_DEFAULT_PROFILES_FILE=/home/catabot-7/fastdds_udp.xml && source /opt/ros/jazzy/setup.bash && source ~/camera_ws/install/setup.bash && while true; do python3 /home/catabot-7/apriltag_dock_node.py; echo '[apriltag dock] restarting in 5s...'; sleep 5; done" Enter
+
+sleep 2
+
+# Dock controller — automatic parking against the larger ASV using the
+# AprilTag pose above, driven over MAVROS GUIDED-mode velocity setpoints.
+# Idle until /dock/start is called; see commands.txt for usage.
+tmux new-window -t $SESSION -n "Dock Controller" bash
+tmux send-keys -t $SESSION:"Dock Controller" "export FASTRTPS_DEFAULT_PROFILES_FILE=/home/catabot-7/fastdds_udp.xml && source /opt/ros/jazzy/setup.bash && source ~/camera_ws/install/setup.bash && while true; do python3 /home/catabot-7/dock_controller_node.py; echo '[dock controller] restarting in 5s...'; sleep 5; done" Enter
 
 sleep 2
 

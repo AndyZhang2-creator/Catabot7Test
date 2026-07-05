@@ -15,8 +15,8 @@ source ~/camera_ws/install/setup.bash
 tmux attach -t ros2
 
 # tmux windows: Left Camera | Right Camera | Disparity Node | Point Cloud Node |
-#               YOLO | RTD Probe | Image Sync | MAVROS | MAVROS Bridge |
-#               Obstacle Pub | Cam Watchdog | Bag Manager
+#               YOLO | RTD Probe | DO Probe | Image Sync | MAVROS | MAVROS Bridge |
+#               Obstacle Pub | AprilTag Dock | Dock Controller | Cam Watchdog | Bag Manager
 
 # ── Camera Nodes ───────────────────────────────────────────────────────────────
 # Left camera (device /dev/video29):
@@ -223,3 +223,87 @@ finally:
 PY
 # If both commands print b'', recheck shared GND, 3.3V power, TX/RX crossover,
 # and that the EZO-RTD circuit is in UART mode rather than I2C mode.
+
+# ── Atlas Scientific EZO-DO Dissolved Oxygen Probe (I2C, auto-started) ──────────
+# ROS 2 node for the EZO-DO on the Pi's I2C-1 bus (GPIO2/SDA, GPIO3/SCL),
+# factory default address 0x61. Publishes /atlas/do/mg_l and
+# /atlas/do/percent_saturation, and prints chip info/voltage/calibration/LED +
+# every reading to the terminal. start_ros.sh runs it in tmux window "DO Probe".
+# If /atlas/rtd/temperature is publishing, its latest value is sent to the DO
+# circuit as temperature compensation whenever it moves > 0.5 C.
+#
+# Carrier (5 pads) -> Pi 5:
+#   GND -> GND (pin 6) | VCC -> 3.3V (pin 1, NOT 5V)
+#   SDA -> GPIO2/SDA1 (pin 3) | SCL -> GPIO3/SCL1 (pin 5) | N/C -> unused
+#
+# ONE-TIME PREREQUISITE: enable I2C, then reboot.
+#   sudo raspi-config nonint do_i2c 0
+#   sudo reboot
+# After reboot, confirm the bus exists and the circuit answers:
+ls -l /dev/i2c-1
+sudo apt-get install -y i2c-tools   # one-time, for i2cdetect below
+i2cdetect -y 1   # expect to see "61" in the grid
+#
+# Run the node:
+export FASTRTPS_DEFAULT_PROFILES_FILE=/home/catabot-7/fastdds_udp.xml
+source /opt/ros/jazzy/setup.bash
+source ~/camera_ws/install/setup.bash
+python3 ~/atlas_do_node.py
+#
+# Optional params: -p i2c_bus:=1 -p i2c_address:=97 -p publish_rate_hz:=1.0
+#                   -p startup_samples:=5 -p temp_comp_deadband_c:=0.5
+# Inspect from another (sourced) terminal:
+ros2 topic echo /atlas/do/mg_l
+ros2 topic echo /atlas/do/percent_saturation
+#
+# Code checks after editing the probe node:
+python3 -m py_compile ~/atlas_do_node.py ~/test_atlas_do_node.py
+python3 -m unittest -v test_atlas_do_node.py
+#
+# If the node opens /dev/i2c-1 but prints "No reply from EZO-DO", check the
+# bus directly (needs the circuit's address; 0x61 is the factory default):
+i2cdetect -y 1
+# If 0x61 (61) doesn't show up, recheck shared GND, 3.3V power, SDA/SCL wiring,
+# and that the EZO-DO circuit is in I2C mode rather than UART mode (the mode
+# is set with the circuit's PGM/factory-reset jumper procedure — see the
+# Atlas Scientific EZO-DO datasheet).
+
+# ── AprilTag Automatic Parking (docking against the larger ASV) ────────────────
+# Two nodes, both auto-started by start_ros.sh:
+#   apriltag_dock_node.py   — detects the dock tag in /left/camera/image_raw,
+#                             publishes pose on /apriltag/dock/detection
+#                             (tmux window "AprilTag Dock")
+#   dock_controller_node.py — state machine that drives catabot-7 toward the
+#                             tag and holds station once parked, via MAVROS
+#                             GUIDED-mode velocity setpoints
+#                             (tmux window "Dock Controller")
+#
+# Requires a printed AprilTag (family 36h11 by default) mounted on the larger
+# ASV at a known, fixed size. Print it flat and measure the BLACK SQUARE edge
+# (not the whole printed card) for tag_size_m.
+#
+# The dock controller is idle until commanded — it will NOT drive the boat on
+# its own just because the node is running:
+ros2 service call /dock/start std_srvs/srv/Trigger
+ros2 topic echo /dock/state
+ros2 service call /dock/cancel std_srvs/srv/Trigger
+#
+# Inspect the raw tag detection (works even with the controller idle):
+ros2 topic echo /apriltag/dock/detection
+# [detected, tag_id, distance_m, bearing_rad, lateral_m, yaw_rad]
+#
+# Useful params (both nodes, -p name:=value):
+#   apriltag_dock_node:   tag_family, tag_size_m, dock_tag_id (-1 = any id)
+#   dock_controller_node: park_distance_m, slow_distance_m, max_speed_mps,
+#                         min_speed_mps, yaw_kp, lateral_kp, align_yaw_tol_rad,
+#                         detection_timeout_s, search_yaw_rate
+#
+# Code checks after editing:
+python3 -m py_compile ~/apriltag_dock_node.py ~/dock_controller_node.py
+#
+# BENCH TEST FIRST, props/water later: hold the boat by hand or on blocks,
+# hold the dock tag in front of the camera, call /dock/start, and watch
+# /dock/state and /mavros/setpoint_velocity/cmd_vel_unstamped rather than
+# letting it drive — confirm APPROACHING points toward the tag and ALIGNING
+# turns the right way before trusting this in the water. The yaw sign
+# convention from apriltag_dock_node.py has not been bench-verified yet.

@@ -141,6 +141,9 @@ Disparity is computed on **rectified** images (`disparity_node.py` runs `cv2.rem
 |------|------|
 | `image_sub_sync.py` | Core processing node — fuses disparity + YOLO + GPS, computes depth/angle/collision, publishes `/output/vec` |
 | `mavlink_gps_node.py` | Reads Pixhawk via serial, publishes GPS to `/mavlink/gps`, optionally forwards to ground station radio |
+| `atlas_do_node.py` | Atlas EZO-DO dissolved oxygen probe over I2C (`/dev/i2c-1`), publishes `/atlas/do/mg_l` + `/atlas/do/percent_saturation` |
+| `apriltag_dock_node.py` | Detects the dock AprilTag on the larger ASV, publishes its pose on `/apriltag/dock/detection` |
+| `dock_controller_node.py` | Automatic parking state machine — drives toward the dock tag and holds station, via MAVROS GUIDED velocity setpoints; started/stopped with `/dock/start` / `/dock/cancel` |
 | `camera_ws/src/camera_ros/` | C++ libcamera driver node (ROS 2 Jazzy) |
 | `ros2_yolo_msg_ws/src/yolo_msgs/` | Custom `DetectionArray` message definition (must source this workspace) |
 | `start_ros.sh` | Orchestrates all nodes in tmux windows with auto-restart loops |
