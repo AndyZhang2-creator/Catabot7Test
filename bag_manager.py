@@ -13,9 +13,15 @@ Bag manager node — record and play ROS 2 bags via services.
   ros2 service call /bag/play/start std_srvs/srv/Trigger
 
   ros2 topic echo /bag/status
+
+With record_on_arm:=true (how start_ros.sh runs it), recording starts when
+the FCU arms and stops when it disarms, cycling CYCLE_SECONDS segments while
+armed. The services above still work for bench tests. New recordings are
+refused when the disk has less than min_free_gb (default 5 GB) free.
 """
 
 import os
+import shutil
 import signal
 import subprocess
 from datetime import datetime
@@ -23,6 +29,7 @@ from pathlib import Path
 
 import rclpy
 from rclpy.node import Node
+from mavros_msgs.msg import State
 from std_msgs.msg import String
 from std_srvs.srv import Trigger
 
@@ -61,6 +68,8 @@ class BagManager(Node):
 
         self.declare_parameter('play_bag', '')
         self.declare_parameter('auto_record', True)   # set False to disable
+        self.declare_parameter('record_on_arm', False)  # record while FCU armed
+        self.declare_parameter('min_free_gb', 5.0)    # refuse new bags below this
 
         self._rec_proc  = None
         self._play_proc = None
@@ -83,6 +92,12 @@ class BagManager(Node):
             self._auto_start_timer = self.create_timer(15.0, self._auto_start_once)
         else:
             self._auto = False
+
+        # Record-on-arm: start on FCU arm, stop on disarm, cycle while armed.
+        self._last_armed = None
+        if self.get_parameter('record_on_arm').get_parameter_value().bool_value:
+            self.create_subscription(State, '/mavros/state', self._on_fcu_state, 10)
+            self.get_logger().info('Record-on-arm enabled (watching /mavros/state)')
 
         self.get_logger().info('Bag manager ready.')
 
@@ -118,12 +133,45 @@ class BagManager(Node):
             self.get_logger().info(f'Auto-cycle saved → {saved}')
         self._do_start_recording()
 
+    # ── record on FCU arm/disarm ────────────────────────────────────────────
+
+    def _on_fcu_state(self, msg):
+        armed = bool(msg.armed)
+        if armed == self._last_armed:
+            return
+        was_armed = self._last_armed
+        self._last_armed = armed
+        if armed:
+            self.get_logger().info('FCU armed — recording starts')
+            self._auto = True
+            self._do_start_recording()
+            self._restart_cycle_timer()
+        elif was_armed:  # armed → disarmed (ignore the startup None → False)
+            self.get_logger().info('FCU disarmed — recording stops')
+            self._auto = False
+            self._stop_cycle_timer()
+            self._do_stop_recording()
+
+    def _restart_cycle_timer(self):
+        self._stop_cycle_timer()
+        self._cycle_timer = self.create_timer(float(CYCLE_SECONDS), self._auto_cycle)
+
+    def _stop_cycle_timer(self):
+        if self._cycle_timer is not None:
+            self.destroy_timer(self._cycle_timer)
+            self._cycle_timer = None
+
     # ── recording (shared helpers) ─────────────────────────────────────────
 
     def _do_start_recording(self):
         """Start a new bag recording. Returns (success, message)."""
         if self._recording:
             return False, 'Already recording'
+        free_gb = shutil.disk_usage(BAGS_DIR).free / 1e9
+        if free_gb < float(self.get_parameter('min_free_gb').value):
+            msg = f'NOT recording: only {free_gb:.1f} GB free on disk'
+            self.get_logger().error(msg)
+            return False, msg
         if self._playing:
             self._kill(self._play_proc)
             self._play_proc = None
