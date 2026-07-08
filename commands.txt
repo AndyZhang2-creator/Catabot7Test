@@ -139,12 +139,15 @@ swapon --show
 # Check CPU/memory:
 htop
 
-# ── Electromagnet (GPIO 18, manual + ROS) ──────────────────────────────────────
+# ── Electromagnet (GPIO 18, auto-started + ROS) ────────────────────────────────
 # Web ON/OFF control — Flask UI on port 5000, drives BCM GPIO 18 (Pi 5, lgpio).
-# Deps (one time): sudo apt-get install -y python3-gpiozero python3-lgpio python3-flask
-python3 ~/ros-gpio-control/web_gpio_node.py
-# Then open http://<pi-ip>:5000  (button toggles GPIO 18 HIGH=energized / LOW=released)
-# ROS controls while web_gpio_node.py is running:
+# The relay is ACTIVE-LOW: released = GPIO HIGH, energized = GPIO LOW. The node
+# handles the inversion (active_high=false), so "energize" always means magnet on.
+# start_ros.sh runs this in tmux window "Electromagnet"; only run it manually if
+# that window is dead (the GPIO can only be claimed by one process at a time):
+export FASTRTPS_DEFAULT_PROFILES_FILE=/home/catabot-7/fastdds_udp.xml && source /opt/ros/jazzy/setup.bash && python3 ~/ros-gpio-control/web_gpio_node.py
+# Then open http://<pi-ip>:5000
+# ROS controls (needs the same FASTRTPS profile exported in your shell):
 ros2 topic pub --once /electromagnet/command std_msgs/msg/Bool "{data: true}"   # energize
 ros2 topic pub --once /electromagnet/command std_msgs/msg/Bool "{data: false}"  # release
 ros2 service call /electromagnet/set std_srvs/srv/SetBool "{data: true}"

@@ -83,3 +83,7 @@ Videos/
 .nvm/
 .ros/
 .rviz2/
+.claude.json.tmp*
+
+# Nested git repo (has its own remote: Pranav0922/ezo_rtd_ros2)
+atlas_ezo_ros2/

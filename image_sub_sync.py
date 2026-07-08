@@ -35,12 +35,14 @@ OBJ_STRIDE = 7
 #   raw YOLO box into the rectified frame (cv2.undistortPoints with the left
 #   K,D,R,P) before indexing /disparity. See _raw_to_rect.
 #
-# Bearing / width / lateral stay in the RAW-left frame (raw fx,cx), consistent
-# with the YOLO boxes. Bearing is depth-independent and Z is metric, so pairing a
-# raw-frame bearing with a rectified-frame depth is correct:
-#   angle(x) = atan((x - cx_raw) / fx_raw)              # radians, +ve right
-#   lateral  = Z * tan(angle) = Z * (x - cx_raw) / fx_raw
-#   W        = Z * (xmax - xmin) / fx_raw                # object width, metres
+# Bearing / width / lateral are computed in the RECTIFIED-left frame too (using
+# the rectified box from _raw_to_rect and rectified intrinsics), so the whole
+# per-object vector is internally consistent with the rectified depth. A
+# raw-frame bearing would be offset ~2.4 deg by the left camera's rectification
+# rotation, biasing lateral by ~0.25 m at 6 m (vs the 0.4 m collision gate):
+#   angle(x) = atan((x_rect - cx_rect) / fx_rect)       # radians, +ve right
+#   lateral  = Z * tan(angle) = Z * (x_rect - cx_rect) / fx_rect
+#   W        = Z * (xmax_rect - xmin_rect) / fx_rect     # object width, metres
 #
 # Disparity inside the bbox: we use the MEDIAN of valid (>0, non-NaN, within
 # [min_disparity, max_disparity]) pixels. Mean/max are dominated by speckle.
@@ -75,8 +77,9 @@ class LeftAndDisparityViewer(Node):
         # Disparity is computed on RECTIFIED images by disparity_node.py, so
         # depth uses the RECTIFIED focal (P[0,0]) and the disparity map lives in
         # the rectified-left frame. YOLO still runs on the RAW left image, so its
-        # boxes are mapped raw->rectified before indexing the disparity map (see
-        # _raw_to_rect). Bearings/widths stay in the raw frame (raw K).
+        # boxes are mapped raw->rectified (see _raw_to_rect) before indexing the
+        # disparity map AND before computing bearings/widths, so the whole
+        # per-object vector lives in the rectified frame.
         # Defaults below come from
         # /home/catabot-7/.ros/camera_info/imx219__*_80000_*_800x600.yaml (left)
         # and are overwritten as soon as the first CameraInfo arrives.
@@ -238,12 +241,12 @@ class LeftAndDisparityViewer(Node):
         start_time = time.process_time()
 
         # --- Effective intrinsics this frame -------------------------------
-        # Bearings/widths use RAW left intrinsics (same frame as the YOLO boxes).
-        # Depth uses the RECTIFIED focal the disparity was computed with
-        # (DisparityImage.f, falling back to our cached P_left[0,0]).
-        fx_raw = self.fx_raw
-        cx_raw = self.cx_raw
+        # Everything is in the RECTIFIED-left frame (disparity is computed on
+        # rectified images). Depth/geometry focal = DisparityImage.f (==
+        # P_left[0,0]); principal point cx_rect = P_left[0,2]. Raw YOLO boxes are
+        # mapped into this frame by _raw_to_rect before any geometry is computed.
         fx_depth = float(disparity_msg.f) if disparity_msg.f and disparity_msg.f > 0 else self.fx_rect
+        cx_rect = self.cx_rect
 
         # Baseline: prefer DisparityImage.t if it looks physical (1mm..1m).
         T = float(disparity_msg.t) if disparity_msg.t else 0.0
@@ -308,11 +311,16 @@ class LeftAndDisparityViewer(Node):
             # frames differ by ~28 px here). Use the axis-aligned bound of the
             # mapped corners.
             rc = self._raw_to_rect([(xmin, ymin), (xmax, ymin),
-                                    (xmax, ymax), (xmin, ymax)])
-            rxmin = int(max(0, math.floor(float(rc[:, 0].min()))))
-            rxmax = int(min(dw, math.ceil(float(rc[:, 0].max()))))
-            rymin = int(max(0, math.floor(float(rc[:, 1].min()))))
-            rymax = int(min(dh, math.ceil(float(rc[:, 1].max()))))
+                                    (xmax, ymax), (xmin, ymax),
+                                    (x_center, y_center)])
+            corners = rc[:4]
+            rxc = float(rc[4, 0])                       # rectified box centre x
+            rxminf = float(corners[:, 0].min())         # rectified extents (float)
+            rxmaxf = float(corners[:, 0].max())
+            rxmin = int(max(0, math.floor(rxminf)))
+            rxmax = int(min(dw, math.ceil(rxmaxf)))
+            rymin = int(max(0, math.floor(float(corners[:, 1].min()))))
+            rymax = int(min(dh, math.ceil(float(corners[:, 1].max()))))
             if rxmax <= rxmin or rymax <= rymin:
                 continue
 
@@ -327,25 +335,27 @@ class LeftAndDisparityViewer(Node):
                 depth = 0.0  # fallback if no valid disparity
 
             # --- Angles (radians, +ve = right of optical axis) -----
-            # Raw-left frame, consistent with the YOLO box; bearing does not
-            # depend on disparity so rectification does not change it.
-            angleX     = math.atan((x_center - cx_raw) / fx_raw)
-            angleLeft  = math.atan((xmin     - cx_raw) / fx_raw)
-            angleRight = math.atan((xmax     - cx_raw) / fx_raw)
+            # RECTIFIED-left frame, consistent with depth. Using the raw-frame
+            # bearing here would be offset ~2.4 deg by the left camera's
+            # rectification rotation, making lateral (= depth*tan) inconsistent
+            # with the rectified depth.
+            angleX     = math.atan((rxc    - cx_rect) / fx_depth)
+            angleLeft  = math.atan((rxminf - cx_rect) / fx_depth)
+            angleRight = math.atan((rxmaxf - cx_rect) / fx_depth)
 
             # ObjSide: 1 = object is to the right of image centre,
             #          0 = to the left, 0.5 = straddling centre.
-            if xmin >= cx_raw:
+            if rxminf >= cx_rect:
                 ObjSide = 1.0
-            elif xmax <= cx_raw:
+            elif rxmaxf <= cx_rect:
                 ObjSide = 0.0
             else:
                 ObjSide = 0.5
 
             # Object width in metres (small-angle valid, exact for
-            # fronto-parallel object): W = Z * (xmax - xmin) / fx_raw
+            # fronto-parallel object): W = Z * (rxmax - rxmin) / fx_rect
             if depth > 0.0:
-                ObjWidth = depth * (xmax - xmin) / fx_raw
+                ObjWidth = depth * (rxmaxf - rxminf) / fx_depth
             else:
                 ObjWidth = 0.0
 
@@ -355,7 +365,7 @@ class LeftAndDisparityViewer(Node):
                 lateral = abs(depth * math.tan(angleX))
                 # Object also "collides" if the bbox straddles the
                 # optical axis even though its centre is offset.
-                straddles = (xmin <= cx_raw <= xmax)
+                straddles = (rxminf <= cx_rect <= rxmaxf)
                 if straddles or lateral <= self.collide_lateral_thresh:
                     collide = 1.0
                 else:
@@ -389,8 +399,8 @@ class LeftAndDisparityViewer(Node):
             yolo_age = 'none' if det_age is None else '{:.2f}s'.format(det_age)
             rtd = 'nan' if math.isnan(self.latest_rtd_temp_c) else '{:.2f}C'.format(self.latest_rtd_temp_c)
             self.get_logger().info(
-                'pub {} obj(s); yolo_age={}; rtd={}; fx_depth={:.1f} cx_raw={:.1f} B={:.4f}m proc={:.1f}ms'
-                .format(n_obj, yolo_age, rtd, fx_depth, cx_raw, baseline, (end_time - start_time) * 1000.0)
+                'pub {} obj(s); yolo_age={}; rtd={}; fx_rect={:.1f} cx_rect={:.1f} B={:.4f}m proc={:.1f}ms'
+                .format(n_obj, yolo_age, rtd, fx_depth, cx_rect, baseline, (end_time - start_time) * 1000.0)
             )
             self._last_log = now
 

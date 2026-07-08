@@ -147,7 +147,9 @@ class WebGpioNode(Node):
         super().__init__('web_gpio_node')
 
         self.declare_parameter('gpio_pin', 18)
-        self.declare_parameter('active_high', True)
+        # The relay board energizes the magnet when its input is pulled LOW,
+        # so the driver is active-low: released = GPIO high, energized = GPIO low.
+        self.declare_parameter('active_high', False)
         self.declare_parameter('initial_state', False)
         self.declare_parameter('web_host', '0.0.0.0')
         self.declare_parameter('web_port', 5000)

@@ -65,6 +65,14 @@ tmux send-keys -t $SESSION:"RTD Probe" "sg dialout -c 'while true; do bash -lc \
 
 sleep 2
 
+# DO probe — Atlas EZO-DO on I2C bus 1, address 0x61 (LED cyan = I2C mode)
+# Publishes /atlas/do/dissolved_oxygen (mg/L); temperature compensation comes
+# from /atlas/rtd/temperature. Wrapped in 'sg i2c' for /dev/i2c-1 access.
+tmux new-window -t $SESSION -n "DO Probe" bash
+tmux send-keys -t $SESSION:"DO Probe" "sg i2c -c 'while true; do bash -lc \"export FASTRTPS_DEFAULT_PROFILES_FILE=/home/catabot-7/fastdds_udp.xml && source /opt/ros/jazzy/setup.bash && source /home/catabot-7/camera_ws/install/setup.bash && python3 /home/catabot-7/atlas_do_node.py\"; echo \[do\] restarting in 5s...; sleep 5; done'" Enter
+
+sleep 2
+
 # Image sync node (auto-restart on crash)
 tmux new-window -t $SESSION -n "Image Sync" bash
 tmux send-keys -t $SESSION:"Image Sync" "export FASTRTPS_DEFAULT_PROFILES_FILE=/home/catabot-7/fastdds_udp.xml && source /opt/ros/jazzy/setup.bash && source camera_ws/install/setup.bash && source /home/catabot-7/ros2_yolo_msg_ws/install/setup.bash && while true; do python3 /home/catabot-7/image_sub_sync.py; echo '[image sync] restarting in 5s...'; sleep 5; done" Enter
@@ -103,3 +111,19 @@ sleep 2
 # ros2 service call /bag/play/stop    std_srvs/srv/Trigger
 tmux new-window -t $SESSION -n "Bag Manager" bash
 tmux send-keys -t $SESSION:"Bag Manager" "export FASTRTPS_DEFAULT_PROFILES_FILE=/home/catabot-7/fastdds_udp.xml && source /opt/ros/jazzy/setup.bash && source /home/catabot-7/camera_ws/install/setup.bash && source /home/catabot-7/ros2_yolo_msg_ws/install/setup.bash && while true; do python3 /home/catabot-7/bag_manager.py --ros-args -p auto_record:=False; echo '[bag manager] restarting in 5s...'; sleep 5; done" Enter
+
+sleep 2
+
+# Electromagnet — GPIO 18 via active-low relay (released = pin HIGH).
+# Web UI on :5000, ROS control on /electromagnet/command|set|toggle.
+# Must run at boot so the pin is actively held released and commands have a listener.
+tmux new-window -t $SESSION -n "Electromagnet" bash
+tmux send-keys -t $SESSION:"Electromagnet" "export FASTRTPS_DEFAULT_PROFILES_FILE=/home/catabot-7/fastdds_udp.xml && source /opt/ros/jazzy/setup.bash && while true; do python3 /home/catabot-7/ros-gpio-control/web_gpio_node.py --ros-args -p active_high:=false -p initial_state:=false; echo '[electromagnet] restarting in 5s...'; sleep 5; done" Enter
+
+sleep 2
+
+# RC → Electromagnet bridge — RC transmitter switch (channel 7 by default, via
+# MAVROS /mavros/rc/in) publishes to /electromagnet/command. Change the channel
+# with -p rc_channel:=N; find your switch with -p log_channels:=true.
+tmux new-window -t $SESSION -n "RC Magnet" bash
+tmux send-keys -t $SESSION:"RC Magnet" "export FASTRTPS_DEFAULT_PROFILES_FILE=/home/catabot-7/fastdds_udp.xml && source /opt/ros/jazzy/setup.bash && while true; do python3 /home/catabot-7/ros-gpio-control/rc_electromagnet_node.py --ros-args -p rc_channel:=7; echo '[rc magnet] restarting in 5s...'; sleep 5; done" Enter
