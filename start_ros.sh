@@ -127,3 +127,11 @@ sleep 2
 # with -p rc_channel:=N; find your switch with -p log_channels:=true.
 tmux new-window -t $SESSION -n "RC Magnet" bash
 tmux send-keys -t $SESSION:"RC Magnet" "export FASTRTPS_DEFAULT_PROFILES_FILE=/home/catabot-7/fastdds_udp.xml && source /opt/ros/jazzy/setup.bash && while true; do python3 /home/catabot-7/ros-gpio-control/rc_electromagnet_node.py --ros-args -p rc_channel:=7; echo '[rc magnet] restarting in 5s...'; sleep 5; done" Enter
+
+sleep 2
+
+# Sensor dashboard — subscribes to /atlas/rtd/temperature and /atlas/do/* and
+# shows live readings at http://<pi-ip>:5001 (JSON at /data) plus a summary
+# line in this window every 5 s. Port 5000 is the electromagnet web UI.
+tmux new-window -t $SESSION -n "Sensor Dash" bash
+tmux send-keys -t $SESSION:"Sensor Dash" "export FASTRTPS_DEFAULT_PROFILES_FILE=/home/catabot-7/fastdds_udp.xml && source /opt/ros/jazzy/setup.bash && while true; do python3 /home/catabot-7/sensor_dashboard_node.py; echo '[sensor dash] restarting in 5s...'; sleep 5; done" Enter
