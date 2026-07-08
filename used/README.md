@@ -40,5 +40,6 @@ Each file is named YYYY-MM-DD.md and contains software changes, hardware work, a
 
 | File | Purpose |
 |------|---------|
+| [`rebuild_guide.md`](rebuild_guide.md) | **Rebuild the Pi from this repo alone** — blank SD card to every node running at boot: OS, boot config, packages, libcamera build, workspaces, calibration, Docker image, probes, crontab |
 | [`setup_guide.md`](setup_guide.md) | **Full setup checklist** from "nothing wired" → autonomous mission with obstacle avoidance — 11 phases, every param value, every command |
 | [`ardupilot_waypoint_guide.md`](ardupilot_waypoint_guide.md) | Deep dive on ArduPilot params, PID tuning, BendyRuler — referenced by setup_guide.md |

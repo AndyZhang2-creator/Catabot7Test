@@ -23,6 +23,8 @@ calibrationdata*.tar.gz
 bags/
 *.db3
 *.yaml
+# ...except the stereo calibration files (installed to ~/.ros/camera_info/)
+!calibration/**/*.yaml
 
 # Backups / archives
 *.zip

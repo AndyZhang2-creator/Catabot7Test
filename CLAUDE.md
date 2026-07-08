@@ -148,13 +148,14 @@ Disparity is computed on **rectified** images (`disparity_node.py` runs `cv2.rem
 
 ### Workspace Dependencies
 
-`yolo_ros` Docker container uses ROS 2 **Humble** (not Jazzy). It communicates with the host via `--network host` and the shared FastDDS UDP profile. Both sides must use the same `fastdds_udp.xml`.
+The `yolo_ros:jazzy-local` Docker image is built from `camera_ws/src/yolo_ros/Dockerfile` with `--build-arg ROS_DISTRO=jazzy` so its DDS matches the host (the stock Humble image hit Fast DDS participant errors). It communicates with the host via `--network host` and the shared FastDDS UDP profile. Both sides must use the same `fastdds_udp.xml`.
 
 Custom YOLO messages (`yolo_msgs`) must be built and sourced in any workspace that runs `image_sub_sync.py` or other nodes consuming `/yolo/detections`.
 
 ### Hardware
 
-- `/dev/video0` — right camera, `/dev/video1` or `/dev/video2` — left camera
+- `/dev/video20` — right camera (CSI cam0), `/dev/video29` — left camera (CSI cam1); `start_ros.sh` waits on these
 - `/dev/ttyACM0` — Pixhawk autopilot (115200 baud)
 - `/dev/ttyUSB0` — 915 MHz telemetry radio (57600 baud, optional)
-- Camera calibration: `~/camera_ws/camera_info.ini`
+- `/dev/ttyAMA0` — Atlas EZO-RTD probe (UART, 9600 baud); EZO-DO probe on I2C bus 1 at `0x61`
+- Camera calibration: `calibration/camera_info/*.yaml`, installed to `~/.ros/camera_info/` where camera_info_manager loads it (rebuild guide step 8); `~/camera_ws/camera_info.ini` is the raw calibrator output
