@@ -34,6 +34,7 @@ Each file is named YYYY-MM-DD.md and contains software changes, hardware work, a
 | [2026-06-24](2026-06-24.md) | Electromagnet control brought up: cloned ros-gpio-control, manual Flask web UI on BCM GPIO 18 (Pi 5 / lgpio backend), deps installed, verified end-to-end; commands.txt electromagnet section |
 | [2026-06-29](2026-06-29.md) | Atlas EZO-RTD probe fixed, auto-started, recorded, and folded into `/output/vec` index 7; electromagnet node gained ROS topic/service control while keeping the web UI |
 | [2026-06-30](2026-06-30.md) | Repository cleanup; YOLOv8n CPU speed/stability pass with Jazzy container, 320px/no tracking, RGB888 cameras, and rectified disparity fusion |
+| [2026-07-08](2026-07-08.md) | EZO-DO dissolved oxygen sensor brought up: UART→I2C switch, auto-started ROS node, air calibration, zero-solution test (probe wiring fault still open); RC-switch electromagnet bridge; rectified-frame fix in image_sub_sync |
 
 ## Reference docs (not daily logs)
 
