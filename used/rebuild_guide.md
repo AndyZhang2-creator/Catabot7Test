@@ -179,7 +179,7 @@ Add:
 tmux attach -t ros2
 ```
 
-Expected windows: Left Camera, Right Camera, Disparity Node, YOLO, RTD Probe, DO Probe, Image Sync, MAVROS, MAVROS Bridge, Obstacle Pub, Cam Watchdog, Bag Manager, Electromagnet, RC Magnet.
+Expected windows: Left Camera, Right Camera, Disparity Node, YOLO, RTD Probe, DO Probe, Image Sync, MAVROS, MAVROS Bridge, Obstacle Pub, Cam Watchdog, Bag Manager, Electromagnet, RC Magnet, Sensor Dash.
 
 ```bash
 ros2 topic hz /left/camera/image_raw          # roughly 10 to 19 Hz
@@ -193,7 +193,7 @@ ros2 topic echo /output/vec --once
 ros2 topic hz /mavros/obstacle/send           # about 10 Hz
 ```
 
-The electromagnet web UI is at `http://<pi-address>:5000`.
+The electromagnet web UI is at `http://<pi-address>:5000` and the sensor dashboard at `http://<pi-address>:5001`.
 
 Common failures:
 

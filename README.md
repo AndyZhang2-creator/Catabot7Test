@@ -40,6 +40,7 @@ The electromagnet is a separate branch of the system: `ros-gpio-control/web_gpio
 | `obstacle_publisher.py` | `/output/vec` → LaserScan on `/mavros/obstacle/send` for BendyRuler |
 | `start_mavros.sh`, `mavros_gps_bridge.py` | Pixhawk link over USB, radio forwarding, `/mavlink/gps` compatibility topic |
 | `atlas_rtd_node.py`, `atlas_do_node.py` | Water temperature (UART) and dissolved oxygen (I2C) probe nodes |
+| `sensor_dashboard_node.py` | Live probe dashboard: web page on port 5001, summary line in its tmux window |
 | `ros-gpio-control/` | Electromagnet control: web UI, ROS topics/services, RC switch bridge |
 | `bag_manager.py`, `bag_qos.yaml` | Bag record/play via ROS services (`/bag/record/start` etc.) |
 | `camera_watchdog.py` | Kills stuck camera nodes so the restart loops revive them |
