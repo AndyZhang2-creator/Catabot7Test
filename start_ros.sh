@@ -53,7 +53,7 @@ sleep 2
 # Fast CPU profile: image_sub_sync.py consumes /yolo/detections directly, so the
 # tracker is disabled to avoid a second full image conversion path.
 tmux new-window -t $SESSION -n "YOLO" bash
-tmux send-keys -t $SESSION:"YOLO" "while true; do docker run --rm --network host -e FASTRTPS_DEFAULT_PROFILES_FILE=/fastdds_udp.xml -e YOLO_CONFIG_DIR=/tmp/ultralytics -v /home/catabot-7/fastdds_udp.xml:/fastdds_udp.xml -v /home/catabot-7/yolo_models:/models yolo_ros:jazzy-local bash -c 'source /opt/ros/jazzy/setup.bash && source /root/ros2_ws/install/setup.bash && ros2 launch yolo_bringup yolo.launch.py input_image_topic:=/left/camera/image_raw device:=cpu imgsz_height:=320 imgsz_width:=320 image_reliability:=2 max_det:=50 use_debug:=False use_tracking:=False model:=/models/yolov8n.pt'; echo '[yolo] restarting in 10s...'; sleep 10; done" Enter
+tmux send-keys -t $SESSION:"YOLO" "while true; do docker run --rm --network host -e FASTRTPS_DEFAULT_PROFILES_FILE=/fastdds_udp.xml -e YOLO_CONFIG_DIR=/tmp/ultralytics -v /home/catabot-7/fastdds_udp.xml:/fastdds_udp.xml -v /home/catabot-7/yolo_models:/models yolo_ros:jazzy-local bash -c 'source /opt/ros/jazzy/setup.bash && source /root/ros2_ws/install/setup.bash && ros2 launch yolo_bringup yolo.launch.py input_image_topic:=/left/camera/image_raw device:=cpu imgsz_height:=320 imgsz_width:=320 image_reliability:=2 max_det:=50 use_debug:=False use_tracking:=False model:=/models/yolov8n_ncnn_model'; echo '[yolo] restarting in 10s...'; sleep 10; done" Enter
 
 sleep 2
 

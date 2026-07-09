@@ -147,9 +147,14 @@ docker build -t yolo_ros:jazzy-local --build-arg ROS_DISTRO=jazzy .
 mkdir -p ~/yolo_models
 wget -O ~/yolo_models/yolov8n.pt \
   https://github.com/ultralytics/assets/releases/download/v8.2.0/yolov8n.pt
+
+# Export to NCNN — start_ros.sh runs this export, not the .pt directly
+# (~15% faster on the Pi's ARM cores, same accuracy; benchmarked 2026-07-09)
+docker run --rm -v ~/yolo_models:/models yolo_ros:jazzy-local \
+  yolo export model=/models/yolov8n.pt format=ncnn imgsz=320
 ```
 
-Any YOLOv8n weights from Ultralytics work; `start_ros.sh` mounts `~/yolo_models` into the container and passes `model:=/models/yolov8n.pt`.
+Any YOLOv8n weights from Ultralytics work; `start_ros.sh` mounts `~/yolo_models` into the container and passes `model:=/models/yolov8n_ncnn_model`.
 
 YOLO runs in a container so ultralytics and torch stay off the host Python. The image must be built from `ros:jazzy` (hence the build arg) to match the host DDS: the stock Humble-based image produced Fast DDS participant errors (see the [2026-06-30 log](2026-06-30.md)). The container runs with `--network host` and the same `fastdds_udp.xml` as the host.
 

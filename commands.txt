@@ -48,7 +48,7 @@ docker run --rm --network host \
   yolo_ros:jazzy-local bash -c 'source /opt/ros/jazzy/setup.bash && source /root/ros2_ws/install/setup.bash && \
   ros2 launch yolo_bringup yolo.launch.py input_image_topic:=/left/camera/image_raw device:=cpu \
   imgsz_height:=320 imgsz_width:=320 image_reliability:=2 max_det:=50 \
-  use_debug:=False use_tracking:=False model:=/models/yolov8n.pt'
+  use_debug:=False use_tracking:=False model:=/models/yolov8n_ncnn_model'
 
 # ── Topic Inspection ───────────────────────────────────────────────────────────
 ros2 topic list

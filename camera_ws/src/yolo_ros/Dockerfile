@@ -33,5 +33,13 @@ RUN source /opt/ros/${ROS_DISTRO}/setup.bash && colcon build
 # Source the ROS 2 setup file
 RUN echo "source /root/ros2_ws/install/setup.bash" >> ~/.bashrc
 
+# NCNN runtime so ultralytics can load *_ncnn_model exports (faster than
+# PyTorch on the Pi's ARM cores). Appended last to keep earlier layers cached.
+RUN if [ "$(lsb_release -rs)" = "24.04" ] || [ "$(lsb_release -rs)" = "24.10" ]; then \
+    pip3 install ncnn --break-system-packages; \
+    else \
+    pip3 install ncnn; \
+    fi
+
 # Run a default command, e.g., starting a bash shell
 CMD ["bash"]
