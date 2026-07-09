@@ -21,12 +21,12 @@ Raspberry Pi 5, Ubuntu 24.04, ROS 2 Jazzy. Every node starts at boot from a cron
 GPIO 14/15 UART  → atlas_rtd_node.py → /atlas/rtd/temperature
 I2C bus 1 (0x61) → atlas_do_node.py  → /atlas/do/dissolved_oxygen
 
-/disparity + /yolo/detections + /mavlink/gps + /atlas/rtd/temperature
+/disparity + /yolo/detections + /mavlink/gps + /atlas/rtd/temperature + /atlas/do/dissolved_oxygen
     → image_sub_sync.py → /output/vec
 /output/vec → obstacle_publisher.py → /mavros/obstacle/send (LaserScan) → ArduPilot BendyRuler
 ```
 
-`/output/vec` layout: indices 0 to 6 are GPS (lat, lon, alt, heading, speed, fix type, satellites), index 7 is water temperature in Celsius, then 7 floats per detected object (depth, angleX, width, collide flag, side, angleLeft, angleRight). The math and frame conventions are documented in [`CLAUDE.md`](CLAUDE.md) and in the docstrings of `image_sub_sync.py` and `disparity_node.py`.
+`/output/vec` layout: indices 0 to 6 are GPS (lat, lon, alt, heading, speed, fix type, satellites), index 7 is water temperature in Celsius, index 8 is dissolved oxygen in mg/L, then 7 floats per detected object (depth, angleX, width, collide flag, side, angleLeft, angleRight). The math and frame conventions are documented in [`CLAUDE.md`](CLAUDE.md) and in the docstrings of `image_sub_sync.py` and `disparity_node.py`.
 
 The electromagnet is a separate branch of the system: `ros-gpio-control/web_gpio_node.py` drives GPIO 18 through an active-low relay (web UI on port 5000 plus `/electromagnet/*` topics and services), and `rc_electromagnet_node.py` maps an RC transmitter switch to it via `/mavros/rc/in`.
 
@@ -43,6 +43,7 @@ The electromagnet is a separate branch of the system: `ros-gpio-control/web_gpio
 | `sensor_dashboard_node.py` | Live probe dashboard: web page on port 5001, summary line in its tmux window |
 | `ros-gpio-control/` | Electromagnet control: web UI, ROS topics/services, RC switch bridge |
 | `bag_manager.py`, `bag_qos.yaml` | Bag record/play via ROS services (`/bag/record/start` etc.) |
+| `mcap_compressed_to_mp4.py` | Convert recorded MCAP bags to MP4 on any machine, no ROS needed (`pip install mcap opencv-python`) |
 | `camera_watchdog.py` | Kills stuck camera nodes so the restart loops revive them |
 | `camera_ws/` | ROS 2 workspace: the camera_ros C++ driver, plus the yolo_ros source the Docker image is built from |
 | `ros2_yolo_msg_ws/` | `yolo_msgs` message definitions (`DetectionArray`), needed by any node that reads `/yolo/detections` |

@@ -10,7 +10,8 @@ block more directions.
 /output/vec layout (consumed, not changed):
   [0..6]      GPS: lat, lon, alt, heading, speed, fix_type, sats
   [7]         Atlas EZO-RTD temperature, Celsius
-  [8..8+7n]   per-object 7-floats: depth, angleX, ObjWidth, collide,
+  [8]         Atlas EZO-DO dissolved oxygen, mg/L
+  [9..9+7n]   per-object 7-floats: depth, angleX, ObjWidth, collide,
               ObjSide, angleLeft, angleRight  (radians, positive = right)
 """
 
@@ -23,7 +24,7 @@ from std_msgs.msg import Float32MultiArray
 from sensor_msgs.msg import LaserScan
 
 LEGACY_GPS_PREFIX = 7
-STATE_PREFIX = 8
+STATE_PREFIX = 9
 OBJ_STRIDE = 7
 
 ANGLE_MIN = -1.31      # -75°
@@ -69,12 +70,16 @@ class ObstaclePublisher(Node):
 
         data = self._latest
         if len(data) > LEGACY_GPS_PREFIX:
-            # Current layout starts objects at index 8. Keep index 7 support
-            # so old bags recorded before the RTD field still replay.
-            if len(data) >= STATE_PREFIX and (len(data) - STATE_PREFIX) % OBJ_STRIDE == 0:
-                i = STATE_PREFIX
+            # Current layout starts objects at index 9. Keep the 8-float (RTD
+            # only) and 7-float (GPS only) prefixes so old bags still replay;
+            # the three prefixes are distinct mod OBJ_STRIDE, so the length
+            # identifies which one was recorded.
+            for prefix in (STATE_PREFIX, 8, LEGACY_GPS_PREFIX):
+                if len(data) >= prefix and (len(data) - prefix) % OBJ_STRIDE == 0:
+                    i = prefix
+                    break
             else:
-                i = LEGACY_GPS_PREFIX
+                i = STATE_PREFIX
             while i + OBJ_STRIDE <= len(data):
                 depth = data[i]
                 angle_left = data[i + 5]

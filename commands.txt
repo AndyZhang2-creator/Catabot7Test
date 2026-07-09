@@ -60,7 +60,8 @@ ros2 topic echo /output/vec
 # /output/vec layout:
 #   indices 0-6: GPS [lat, lon, alt, heading, speed, fix_type, sats]
 #   index 7: Atlas EZO-RTD temperature in Celsius
-#   indices 8+: per-object blocks of 7 floats
+#   index 8: Atlas EZO-DO dissolved oxygen in mg/L
+#   indices 9+: per-object blocks of 7 floats
 
 # ── Camera Watchdog ────────────────────────────────────────────────────────────
 # Runs automatically in tmux "Cam Watchdog" window.

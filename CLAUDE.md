@@ -117,7 +117,7 @@ python3 ~/mavlink_gps_node.py
 /dev/ttyACM0 (Pixhawk, 115200) → mavlink_gps_node.py → /mavlink/gps
                                                        → /dev/ttyUSB0 (915MHz radio forward)
 
-/left/camera/image_raw + /disparity + /yolo/detections + /mavlink/gps + /atlas/rtd/temperature
+/left/camera/image_raw + /disparity + /yolo/detections + /mavlink/gps + /atlas/rtd/temperature + /atlas/do/dissolved_oxygen
     → image_sub_sync.py → /output/vec (Float32MultiArray)
 ```
 
@@ -126,6 +126,8 @@ python3 ~/mavlink_gps_node.py
 Indices 0–6 are always GPS: `[lat, lon, alt, heading, speed, fix_type, sats]`
 
 Index 7 is the Atlas EZO-RTD temperature in Celsius.
+
+Index 8 is the Atlas EZO-DO dissolved oxygen in mg/L.
 
 Per detected object (7 floats each, appended): `[depth, angleX, ObjWidth, collide, ObjSide, angleLeft, angleRight]`
 

@@ -9,9 +9,9 @@ import numpy as np
 from collections import deque
 from yolo_msgs.msg import DetectionArray  # Replace with the correct message import
 import time
-from std_msgs.msg import Float32MultiArray
+from std_msgs.msg import Float32MultiArray, Float64
 
-STATE_PREFIX = 8
+STATE_PREFIX = 9
 OBJ_STRIDE = 7
 
 # ----------------------------------------------------------------------------
@@ -156,6 +156,16 @@ class LeftAndDisparityViewer(Node):
             10
         )
 
+        # Atlas EZO-DO dissolved oxygen probe (atlas_do_node.py).
+        # /output/vec index 8 is mg/L.
+        self.latest_do_mgl = math.nan
+        self.create_subscription(
+            Float64,
+            '/atlas/do/dissolved_oxygen',
+            self.do_callback,
+            10
+        )
+
     # ------------------------------------------------------------------
     def camera_info_callback(self, msg):
         # K = [fx, 0, cx, 0, fy, cy, 0, 0, 1]  (raw, distorted left camera)
@@ -205,6 +215,9 @@ class LeftAndDisparityViewer(Node):
     def rtd_callback(self, msg):
         self.latest_rtd_temp_c = float(msg.temperature)
 
+    def do_callback(self, msg):
+        self.latest_do_mgl = float(msg.data)
+
     @staticmethod
     def _stamp_to_ns(stamp):
         return stamp.sec * 1_000_000_000 + stamp.nanosec
@@ -232,11 +245,12 @@ class LeftAndDisparityViewer(Node):
 
     # ------------------------------------------------------------------
     def disparity_callback(self, disparity_msg):
-        # State always occupies indices 0-7 so consumers can parse regardless
+        # State always occupies indices 0-8 so consumers can parse regardless
         # of how many objects are detected this frame:
-        # [lat, lon, alt, heading, speed, fix_type, sats, rtd_temp_c]
+        # [lat, lon, alt, heading, speed, fix_type, sats, rtd_temp_c, do_mgl]
         dataArray = list(self.latest_gps)
         dataArray.append(float(self.latest_rtd_temp_c))
+        dataArray.append(float(self.latest_do_mgl))
 
         start_time = time.process_time()
 
@@ -398,9 +412,10 @@ class LeftAndDisparityViewer(Node):
             n_obj = (len(dataArray) - STATE_PREFIX) // OBJ_STRIDE
             yolo_age = 'none' if det_age is None else '{:.2f}s'.format(det_age)
             rtd = 'nan' if math.isnan(self.latest_rtd_temp_c) else '{:.2f}C'.format(self.latest_rtd_temp_c)
+            do = 'nan' if math.isnan(self.latest_do_mgl) else '{:.2f}mg/L'.format(self.latest_do_mgl)
             self.get_logger().info(
-                'pub {} obj(s); yolo_age={}; rtd={}; fx_rect={:.1f} cx_rect={:.1f} B={:.4f}m proc={:.1f}ms'
-                .format(n_obj, yolo_age, rtd, fx_depth, cx_rect, baseline, (end_time - start_time) * 1000.0)
+                'pub {} obj(s); yolo_age={}; rtd={}; do={}; fx_rect={:.1f} cx_rect={:.1f} B={:.4f}m proc={:.1f}ms'
+                .format(n_obj, yolo_age, rtd, do, fx_depth, cx_rect, baseline, (end_time - start_time) * 1000.0)
             )
             self._last_log = now
 
