@@ -14,10 +14,23 @@ Bag manager node — record and play ROS 2 bags via services.
 
   ros2 topic echo /bag/status
 
-With record_on_arm:=true (how start_ros.sh runs it), recording starts when
-the FCU arms and stops when it disarms, cycling CYCLE_SECONDS segments while
-armed. The services above still work for bench tests. New recordings are
-refused when the disk has less than min_free_gb (default 5 GB) free.
+With auto_record:=true (how start_ros.sh runs it), one continuous recording
+starts ~15s after boot and runs until shutdown or power cut — one bag per
+boot/mission (changed 2026-07-14 from cycling 60s bags). The recorder splits
+the bag into SPLIT_SECONDS files inside that single directory and
+zstd-compresses each file as it closes (`--compression-mode file
+--compression-format zstd`), so a power cut costs only the active file's
+compression (it stays plain .mcap) and metadata.yaml — bag_uploader.py
+uploads such "unclean" bags anyway on the next boot.
+
+With record_on_arm:=true, recording instead starts when the FCU arms and
+stops when it disarms. The services above still work for bench tests. New
+recordings are refused when the disk has less than min_free_gb (default
+5 GB) free.
+
+Recording captures the camera views and MAVROS only (RECORD_TOPICS below,
+per user request 2026-07-13 — notably NOT /disparity). Storage is mcap
+(rosbag2's Jazzy default) — files land as <bag_dir>/<name>_N.mcap.zstd.
 """
 
 import os
@@ -37,18 +50,30 @@ BAGS_DIR = Path.home() / 'bags'
 QOS_YAML = str(Path.home() / 'bag_qos.yaml')
 FASTRTPS = str(Path.home() / 'fastdds_udp.xml')
 
-TOPICS = [
+# bag_qos.yaml sets explicit QoS overrides for the ~10 topics whose default
+# matching was unreliable (its own header comment lists them). That file is
+# independent of what actually gets recorded below — it only kicks in for
+# topics it names, and every other topic already falls back to rosbag2's
+# automatic QoS matching.
+
+# ── Recording: camera views + MAVROS only ─────────────────────────────────
+# Whitelist, per user request 2026-07-13: the camera views and MAVROS get
+# recorded; /disparity (32FC1 800x600 = 1.92 MB/frame, the bulk of a
+# record-everything bag) and everything else does not.
+#
+# "Camera view" means the */compressed JPEG topics (~118 KB/frame,
+# ~2.4 MB/s per camera), not the raw bgr8 frames (~22 MB/s per camera —
+# would fill the SD card in hours). If a /compressed publisher ever goes
+# away, that camera silently stops being recorded — check with
+# `ros2 bag info` after a config change. camera_info rides along because
+# it's tiny and the images are useless without intrinsics.
+RECORD_TOPICS = [
     '/left/camera/image_raw/compressed',
     '/right/camera/image_raw/compressed',
     '/left/camera/camera_info',
     '/right/camera/camera_info',
-    '/disparity',
-    '/yolo/detections',
-    '/mavlink/gps',
-    '/atlas/rtd/temperature',
-    '/atlas/rtd/raw',
-    '/output/vec',
 ]
+RECORD_REGEX = '^(' + '|'.join(RECORD_TOPICS) + r'|/mavros/.*)$'
 
 # FASTRTPS must be ABSENT when recording — its presence causes 0 messages captured
 RECORD_ENV = {k: v for k, v in os.environ.items()
@@ -58,7 +83,20 @@ RECORD_ENV = {k: v for k, v in os.environ.items()
 PLAY_ENV = {**os.environ, 'FASTRTPS_DEFAULT_PROFILES_FILE': FASTRTPS}
 
 
-CYCLE_SECONDS = 60          # auto-record cycle length
+SPLIT_SECONDS = 300         # roll to a new file inside the bag dir this
+                            # often; each closed file zstd-compresses right
+                            # away, so a power cut loses at most the active
+                            # file's compression, never earlier files
+
+# `--compression-mode file` zstd-compresses each file in one shot when it
+# closes (on split or on SIGINT), not incrementally while it writes.
+# Measured ~9.6s of compression for a ~47s/152 MiB segment on this Pi
+# (2026-07-13); the final file at stop can be a full SPLIT_SECONDS long,
+# i.e. ~60s of compression. RECORD_STOP_TIMEOUT gives that step real
+# headroom before we escalate to SIGKILL, which would otherwise risk
+# truncating the .zstd output or leaving metadata.yaml unwritten.
+RECORD_STOP_TIMEOUT = 90    # seconds to wait for `ros2 bag record` to
+                             # finish compressing + exit after SIGINT
 
 
 class BagManager(Node):
@@ -76,7 +114,6 @@ class BagManager(Node):
         self._republish_procs = []
         self._rec_path  = None
         self._play_path = None
-        self._auto = True           # tracks auto-cycle state
 
         self.create_service(Trigger, '/bag/record/start', self._start_rec)
         self.create_service(Trigger, '/bag/record/stop',  self._stop_rec)
@@ -86,12 +123,10 @@ class BagManager(Node):
         self._pub = self.create_publisher(String, '/bag/status', 10)
         self.create_timer(1.0, self._tick)
 
-        # Auto-record: wait 15s for topics to come up, then start cycling
-        self._cycle_timer = None
+        # Auto-record: wait 15s for topics to come up, then one recording
+        # that runs until shutdown/power cut
         if self.get_parameter('auto_record').get_parameter_value().bool_value:
             self._auto_start_timer = self.create_timer(15.0, self._auto_start_once)
-        else:
-            self._auto = False
 
         # Record-on-arm: start on FCU arm, stop on disarm, cycle while armed.
         self._last_armed = None
@@ -111,27 +146,17 @@ class BagManager(Node):
     def _playing(self):
         return self._play_proc is not None and self._play_proc.poll() is None
 
-    # ── auto-record cycle ────────────────────────────────────────────────────
+    # ── auto-record ──────────────────────────────────────────────────────────
 
     def _auto_start_once(self, timer_fired=None):
-        """Called once after 15s startup delay. Starts first recording + cycle timer."""
+        """Called once after 15s startup delay. Starts the mission recording."""
         # Destroy the one-shot timer so it doesn't fire again
         if hasattr(self, '_auto_start_timer'):
             self.destroy_timer(self._auto_start_timer)
         self._do_start_recording()
-        self._cycle_timer = self.create_timer(float(CYCLE_SECONDS), self._auto_cycle)
         self.get_logger().info(
-            f'Auto-record started, cycling every {CYCLE_SECONDS}s')
-
-    def _auto_cycle(self):
-        """Stop current bag, save it, start a new one."""
-        if not self._auto:
-            return
-        if self._recording:
-            saved = Path(self._rec_path).name
-            self._do_stop_recording()
-            self.get_logger().info(f'Auto-cycle saved → {saved}')
-        self._do_start_recording()
+            f'Auto-record started — one bag until shutdown, '
+            f'new file every {SPLIT_SECONDS}s')
 
     # ── record on FCU arm/disarm ────────────────────────────────────────────
 
@@ -143,23 +168,10 @@ class BagManager(Node):
         self._last_armed = armed
         if armed:
             self.get_logger().info('FCU armed — recording starts')
-            self._auto = True
             self._do_start_recording()
-            self._restart_cycle_timer()
         elif was_armed:  # armed → disarmed (ignore the startup None → False)
             self.get_logger().info('FCU disarmed — recording stops')
-            self._auto = False
-            self._stop_cycle_timer()
             self._do_stop_recording()
-
-    def _restart_cycle_timer(self):
-        self._stop_cycle_timer()
-        self._cycle_timer = self.create_timer(float(CYCLE_SECONDS), self._auto_cycle)
-
-    def _stop_cycle_timer(self):
-        if self._cycle_timer is not None:
-            self.destroy_timer(self._cycle_timer)
-            self._cycle_timer = None
 
     # ── recording (shared helpers) ─────────────────────────────────────────
 
@@ -177,11 +189,12 @@ class BagManager(Node):
             self._play_proc = None
 
         bag = BAGS_DIR / datetime.now().strftime('%Y%m%d_%H%M%S')
-        pattern = '^(' + '|'.join(t for t in TOPICS) + r'|/mavros/.*)$'
         self._rec_proc = subprocess.Popen(
             ['ros2', 'bag', 'record', '-o', str(bag),
              '--qos-profile-overrides-path', QOS_YAML,
-             '--regex', pattern],
+             '--regex', RECORD_REGEX,
+             '--max-bag-duration', str(SPLIT_SECONDS),
+             '--compression-mode', 'file', '--compression-format', 'zstd'],
             env=RECORD_ENV)
         self._rec_path = str(bag)
 
@@ -192,7 +205,9 @@ class BagManager(Node):
         """Stop current recording. Returns (success, message)."""
         if not self._recording:
             return False, 'Not recording'
-        self._kill(self._rec_proc)
+        # RECORD_STOP_TIMEOUT (not the default 5s) — the recorder is
+        # zstd-compressing the segment on SIGINT and needs room to finish.
+        self._kill(self._rec_proc, timeout=RECORD_STOP_TIMEOUT)
         self._rec_proc = None
         name = Path(self._rec_path).name
         self.get_logger().info(f'Saved → {name}')
@@ -201,14 +216,11 @@ class BagManager(Node):
     # ── recording (service callbacks) ──────────────────────────────────────
 
     def _start_rec(self, _, res):
-        self._auto = True           # manual start also (re)enables auto-cycle
         res.success, res.message = self._do_start_recording()
         return res
 
     def _stop_rec(self, _, res):
-        self._auto = False          # manual stop disables auto-cycle
         res.success, res.message = self._do_stop_recording()
-        res.message += ' (auto-cycle paused)'
         return res
 
     # ── playback ─────────────────────────────────────────────────────────────
@@ -271,11 +283,11 @@ class BagManager(Node):
 
     # ── helpers ──────────────────────────────────────────────────────────────
 
-    def _kill(self, proc):
+    def _kill(self, proc, timeout=5):
         if proc and proc.poll() is None:
             proc.send_signal(signal.SIGINT)
             try:
-                proc.wait(timeout=5)
+                proc.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
                 proc.kill()
 
@@ -291,7 +303,7 @@ class BagManager(Node):
         self._pub.publish(msg)
 
     def destroy_node(self):
-        self._kill(self._rec_proc)
+        self._kill(self._rec_proc, timeout=RECORD_STOP_TIMEOUT)
         self._kill(self._play_proc)
         for p in self._republish_procs:
             self._kill(p)

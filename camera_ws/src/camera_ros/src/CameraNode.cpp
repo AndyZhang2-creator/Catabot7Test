@@ -31,7 +31,7 @@
 #include <libcamera/request.h>
 #include <libcamera/stream.h>
 #include <memory>
-#include <opencv2/core/mat.hpp>
+#include <opencv2/core.hpp>
 #include <opencv2/imgcodecs.hpp>
 #include <optional>
 #include <rcl/context.h>
@@ -108,6 +108,7 @@ private:
 
   ParameterHandler parameter_handler;
   std::string frame_id;
+  int output_rotation;
 
 #ifdef RCLCPP_HAS_PARAM_EXT_CB
   // use new "post_set" callback to apply parameters
@@ -264,6 +265,16 @@ CameraNode::CameraNode(const rclcpp::NodeOptions &options)
 
   // camera frame_id
   frame_id = declare_parameter<std::string>("frame_id", "camera", param_descr_ro);
+
+  rcl_interfaces::msg::ParameterDescriptor param_descr_output_rotation;
+  param_descr_output_rotation.description = "software rotation applied to the published image";
+  rcl_interfaces::msg::IntegerRange output_rotation_range;
+  output_rotation_range.from_value = 0;
+  output_rotation_range.to_value = 180;
+  output_rotation_range.step = 180;
+  param_descr_output_rotation.integer_range.push_back(output_rotation_range);
+  param_descr_output_rotation.read_only = true;
+  output_rotation = declare_parameter<int>("output_rotation", 0, param_descr_output_rotation);
 
   rcl_interfaces::msg::ParameterDescriptor param_descr_orientation;
   param_descr_orientation.description = "camera orientation";
@@ -625,15 +636,27 @@ CameraNode::process(libcamera::Request *const request)
       if (time_offset == 0)
         time_offset = this->now().nanoseconds() - metadata.timestamp;
 
-      if (metadata.sequence > 0) {
-        assert(metadata.sequence > last_sequence);
-        const unsigned int dropped_frames = (metadata.sequence - last_sequence) - 1;
-        if (dropped_frames)
-          RCLCPP_WARN_STREAM(get_logger(), "Dropped " << dropped_frames << " frames! Last frame was " << (metadata.timestamp - last_timestamp) * 1e-6 << " ms ago.");
+      // Each allocated request has its own processing thread. Under load a
+      // newer request can therefore finish publishing before an older one.
+      // Treat the sequence counters as a high-water mark instead of aborting
+      // the whole camera node when that normal scheduling race occurs.
+      unsigned int previous_sequence = last_sequence.load();
+      bool advanced_sequence = false;
+      while (metadata.sequence > previous_sequence) {
+        if (last_sequence.compare_exchange_weak(previous_sequence, metadata.sequence)) {
+          advanced_sequence = true;
+          break;
+        }
       }
 
-      last_sequence = metadata.sequence;
-      last_timestamp = metadata.timestamp;
+      if (advanced_sequence) {
+        const uint64_t previous_timestamp = last_timestamp.exchange(metadata.timestamp);
+        if (previous_sequence > 0) {
+          const unsigned int dropped_frames = (metadata.sequence - previous_sequence) - 1;
+          if (dropped_frames)
+            RCLCPP_WARN_STREAM(get_logger(), "Dropped " << dropped_frames << " frames! Last frame was " << (metadata.timestamp - previous_timestamp) * 1e-6 << " ms ago.");
+        }
+      }
 
       // send image data
       std_msgs::msg::Header hdr;
@@ -650,11 +673,51 @@ CameraNode::process(libcamera::Request *const request)
         msg_img->header = hdr;
         msg_img->width = cfg.size.width;
         msg_img->height = cfg.size.height;
-        msg_img->step = cfg.stride;
         msg_img->encoding = get_ros_encoding(cfg.pixelFormat);
         msg_img->is_bigendian = (__BYTE_ORDER__ == __ORDER_BIG_ENDIAN__);
-        msg_img->data.resize(buffer_info[buffer].size);
-        memcpy(msg_img->data.data(), buffer_info[buffer].data, buffer_info[buffer].size);
+
+        // libcamera aligns rows for the ISP (for example, an 800-pixel BGR8
+        // image has a 2432-byte stride instead of the tightly packed 2400
+        // bytes). Python cv_bridge calculates a three-channel ndarray width
+        // with integer division, so a stride that is not divisible by three
+        // advances by 2430 bytes per row. The resulting two-byte drift creates
+        // a diagonal seam and wraps a triangular part of the frame.
+        //
+        // Strip the ISP row padding here. This keeps the ROS Image valid for
+        // every consumer and avoids making each downstream node work around
+        // the same cv_bridge limitation independently.
+        namespace enc = sensor_msgs::image_encodings;
+        const size_t bytes_per_channel = static_cast<size_t>(enc::bitDepth(msg_img->encoding)) / 8;
+        const size_t channels = static_cast<size_t>(enc::numChannels(msg_img->encoding));
+        const size_t packed_step = static_cast<size_t>(msg_img->width) * bytes_per_channel * channels;
+        const size_t source_size = static_cast<size_t>(cfg.stride) * msg_img->height;
+
+        if (!bytes_per_channel || !channels || packed_step > cfg.stride ||
+            source_size > buffer_info[buffer].size)
+        {
+          throw std::runtime_error("invalid image stride for " + msg_img->encoding +
+                                   ": width=" + std::to_string(msg_img->width) +
+                                   ", stride=" + std::to_string(cfg.stride));
+        }
+
+        msg_img->step = packed_step;
+        msg_img->data.resize(packed_step * msg_img->height);
+        const auto *source = static_cast<const uint8_t *>(buffer_info[buffer].data);
+        for (size_t row = 0; row < msg_img->height; ++row) {
+          memcpy(msg_img->data.data() + row * packed_step,
+                 source + row * cfg.stride, packed_step);
+        }
+
+        if (output_rotation == 180) {
+          const size_t pixel_size = bytes_per_channel * channels;
+          const size_t pixel_count = static_cast<size_t>(msg_img->width) * msg_img->height;
+          for (size_t pixel = 0; pixel < pixel_count / 2; ++pixel) {
+            auto *front = msg_img->data.data() + pixel * pixel_size;
+            auto *back = msg_img->data.data() + (pixel_count - pixel - 1) * pixel_size;
+            for (size_t byte = 0; byte < pixel_size; ++byte)
+              std::swap(front[byte], back[byte]);
+          }
+        }
 
         // compress to jpeg
         if (pub_image_compressed->get_subscription_count()) {

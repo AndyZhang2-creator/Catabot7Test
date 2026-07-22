@@ -17,13 +17,13 @@ sleep 1
 tmux new-session -d -s $SESSION -n "Left Camera" bash
 
 # Left camera (auto-restart on crash, waits for device, pauses when /tmp/cameras_paused exists)
-tmux send-keys -t $SESSION:"Left Camera" "export FASTRTPS_DEFAULT_PROFILES_FILE=/home/catabot-7/fastdds_udp.xml && source /opt/ros/jazzy/setup.bash && source camera_ws/install/setup.bash && while true; do while [ -f /tmp/cameras_paused ]; do sleep 1; done; while [ ! -e /dev/video29 ]; do echo '[left camera] waiting for device...'; sleep 2; done; ros2 run camera_ros camera_node --ros-args --param camera:=1 --param format:=RGB888 -r __ns:=/left --param frame_id:=narrow_stereo/left; echo '[left camera] restarting in 5s...'; sleep 5; done" Enter
+tmux send-keys -t $SESSION:"Left Camera" "export FASTRTPS_DEFAULT_PROFILES_FILE=/home/catabot-7/fastdds_udp.xml && source /opt/ros/jazzy/setup.bash && source camera_ws/install/setup.bash && while true; do while [ -f /tmp/cameras_paused ]; do sleep 1; done; while [ ! -e /dev/video29 ]; do echo '[left camera] waiting for device...'; sleep 2; done; ros2 run camera_ros camera_node --ros-args --param camera:=1 --param format:=RGB888 --param width:=800 --param height:=600 --param orientation:=0 --param output_rotation:=0 -r __ns:=/left --param frame_id:=narrow_stereo/left; echo '[left camera] restarting in 5s...'; sleep 5; done" Enter
 
 sleep 2
 
 # Right camera (auto-restart on crash, waits for device before retrying)
 tmux new-window -t $SESSION -n "Right Camera" bash
-tmux send-keys -t $SESSION:"Right Camera" "export FASTRTPS_DEFAULT_PROFILES_FILE=/home/catabot-7/fastdds_udp.xml && source /opt/ros/jazzy/setup.bash && source camera_ws/install/setup.bash && while true; do while [ -f /tmp/cameras_paused ]; do sleep 1; done; while [ ! -e /dev/video20 ]; do echo '[right camera] waiting for device...'; sleep 2; done; ros2 run camera_ros camera_node --ros-args --param camera:=0 --param format:=RGB888 -r __ns:=/right --param frame_id:=narrow_stereo/right; echo '[right camera] restarting in 5s...'; sleep 5; done" Enter
+tmux send-keys -t $SESSION:"Right Camera" "export FASTRTPS_DEFAULT_PROFILES_FILE=/home/catabot-7/fastdds_udp.xml && source /opt/ros/jazzy/setup.bash && source camera_ws/install/setup.bash && while true; do while [ -f /tmp/cameras_paused ]; do sleep 1; done; while [ ! -e /dev/video20 ]; do echo '[right camera] waiting for device...'; sleep 2; done; ros2 run camera_ros camera_node --ros-args --param camera:=0 --param format:=RGB888 --param width:=800 --param height:=600 -r __ns:=/right --param frame_id:=narrow_stereo/right; echo '[right camera] restarting in 5s...'; sleep 5; done" Enter
 
 sleep 8
 
@@ -109,8 +109,34 @@ sleep 2
 # ros2 service call /bag/record/stop  std_srvs/srv/Trigger
 # ros2 service call /bag/play/start   std_srvs/srv/Trigger
 # ros2 service call /bag/play/stop    std_srvs/srv/Trigger
+# auto_record starts one continuous recording ~15s after boot and keeps it
+# running until shutdown/power cut — one bag per boot (i.e. per mission),
+# not 60s segments (changed 2026-07-14). The recorder rolls to a new file
+# inside that single bag dir every 300s (--max-bag-duration) and
+# zstd-compresses each file as it closes, so a power cut only costs the
+# active file's compression plus metadata.yaml. bag_uploader.py (next
+# window) ships the finished bag to Dropbox — a bag only finishes when
+# recording stops, so that effectively happens at the NEXT boot — then
+# deletes it locally.
+# Records only the camera views + MAVROS (RECORD_TOPICS/RECORD_REGEX in
+# bag_manager.py — /compressed image topics, camera_info, /mavros/.*; no
+# /disparity) — storage is mcap, so files land as
+# <bag_dir>/<name>_N.mcap.zstd. See commands.txt under "Bag Recording" for
+# the measured sizes/compression time.
 tmux new-window -t $SESSION -n "Bag Manager" bash
-tmux send-keys -t $SESSION:"Bag Manager" "export FASTRTPS_DEFAULT_PROFILES_FILE=/home/catabot-7/fastdds_udp.xml && source /opt/ros/jazzy/setup.bash && source /home/catabot-7/camera_ws/install/setup.bash && source /home/catabot-7/ros2_yolo_msg_ws/install/setup.bash && while true; do python3 /home/catabot-7/bag_manager.py --ros-args -p auto_record:=False -p record_on_arm:=True; echo '[bag manager] restarting in 5s...'; sleep 5; done" Enter
+tmux send-keys -t $SESSION:"Bag Manager" "export FASTRTPS_DEFAULT_PROFILES_FILE=/home/catabot-7/fastdds_udp.xml && source /opt/ros/jazzy/setup.bash && source /home/catabot-7/camera_ws/install/setup.bash && source /home/catabot-7/ros2_yolo_msg_ws/install/setup.bash && while true; do python3 /home/catabot-7/bag_manager.py --ros-args -p auto_record:=True -p record_on_arm:=False; echo '[bag manager] restarting in 5s...'; sleep 5; done" Enter
+
+sleep 2
+
+# Bag Upload — ships finished bags to Dropbox (rclone remote 'dropbox',
+# one-time auth steps in commands.txt) and deletes each one locally after
+# the upload verifies. Mission bags finish at shutdown/power cut, so they
+# upload on the next boot. Needs no ROS environment.
+# Destination (remote name + path) is read from ~/bag_upload.conf, falling
+# back to dropbox/catabot_bags if that file is absent — see commands.txt
+# under "Bag upload" for the config format and the current REMOTE_DIR TODO.
+tmux new-window -t $SESSION -n "Bag Upload" bash
+tmux send-keys -t $SESSION:"Bag Upload" "while true; do python3 /home/catabot-7/bag_uploader.py; echo '[bag upload] restarting in 5s...'; sleep 5; done" Enter
 
 sleep 2
 

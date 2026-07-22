@@ -1,5 +1,5 @@
 # catabot-7 Command Reference
-# Last updated: 2026-06-29
+# Last updated: 2026-07-20
 
 # ── Environment Setup ──────────────────────────────────────────────────────────
 # Always run before any ROS 2 command:
@@ -38,6 +38,29 @@ ros2 run stereo_image_proc point_cloud_node --ros-args \
   -r left/camera_info:=/left/camera/camera_info \
   -r right/camera_info:=/right/camera/camera_info \
   -p approximate_sync:=true -p approximate_sync_tolerance_second:=0.3
+
+# ── Disparity Calibration (official ROS 2 camera_calibration) ──────────────────
+# Physical board: 7x9 squares = 6x8 INNER corners. The official tool expects
+# inner-corner count, written here as 8x6. Each square is 22 mm (0.022 m).
+# Keep the left/right camera nodes running. Stop disparity, point-cloud, YOLO,
+# image-sync, and other heavy vision nodes while calibrating.
+export FASTRTPS_DEFAULT_PROFILES_FILE=/home/catabot-7/fastdds_udp.xml
+source /opt/ros/jazzy/setup.bash
+source ~/camera_ws/install/setup.bash
+ros2 run camera_calibration cameracalibrator \
+  --size 8x6 --square 0.022 --approximate=0.10 --queue-size=10 \
+  --ros-args \
+  -r left:=/left/camera/image_raw \
+  -r right:=/right/camera/image_raw \
+  -r camera/set_camera_info:=/left/camera/set_camera_info \
+  -r left_camera/set_camera_info:=/left/camera/set_camera_info \
+  -r right_camera/set_camera_info:=/right/camera/set_camera_info
+
+# In the calibration window, move and tilt the board until the X, Y, Size,
+# and Skew coverage bars are green. Then click CALIBRATE, SAVE, and COMMIT.
+# SAVE writes /tmp/calibrationdata.tar.gz. COMMIT calls these live services:
+#   /left/camera/set_camera_info
+#   /right/camera/set_camera_info
 
 # ── YOLO (Docker) ──────────────────────────────────────────────────────────────
 docker run --rm --network host \
@@ -78,12 +101,38 @@ rviz2 -d ~/catabot.rviz
 # ── Bag Recording ──────────────────────────────────────────────────────────────
 # IMPORTANT: FASTRTPS must NOT be set when recording — causes 0 messages if set.
 # bag_manager.py handles this automatically by stripping FASTRTPS before spawning recorder.
+#
+# Records ONLY the camera views + MAVROS (whitelist, changed 2026-07-13 from
+# the earlier record-everything setup): /left|/right/camera/image_raw/compressed,
+# both camera_info topics, and /mavros/.* — /disparity and everything else are
+# NOT recorded. Edit RECORD_TOPICS (top of bag_manager.py, clearly commented)
+# to add or drop a topic; /mavros/.* is appended in RECORD_REGEX.
+#
+# One bag per boot (changed 2026-07-14 from cycling 60s bags): auto-record
+# starts ~15s after boot and runs until shutdown or power cut, so the whole
+# mission lands in a single ~/bags/YYYYMMDD_HHMMSS/ directory. Inside it the
+# recorder rolls to a new file every 300s (--max-bag-duration, SPLIT_SECONDS
+# in bag_manager.py) and zstd-compresses each file as it closes
+# (--compression-mode file --compression-format zstd; storage is mcap, so
+# files are <name>_0.mcap.zstd, <name>_1.mcap.zstd, ...). A power cut leaves
+# the active file as plain .mcap and no metadata.yaml — bag_uploader.py
+# uploads such "unclean" bags anyway.
+# The final file also compresses when the recorder gets SIGINT (visible as
+# "Compressing file: ..." in the Bag Manager tmux window). Measured on this
+# Pi (2026-07-13): ~9.6s per ~47s/152 MiB segment, so a full 300s file can
+# take ~60s — bag_manager.py gives it RECORD_STOP_TIMEOUT=90s before
+# escalating to SIGKILL. Don't lower that without re-measuring — SIGKILL
+# mid-compression can truncate the .zstd file or leave metadata.yaml
+# unwritten.
 
 # Start/stop recording via service:
 ros2 service call /bag/record/start std_srvs/srv/Trigger
 ros2 service call /bag/record/stop  std_srvs/srv/Trigger
 
-# Bags saved to: ~/bags/YYYYMMDD_HHMMSS/
+# Bags saved to: ~/bags/YYYYMMDD_HHMMSS/ (files: <name>_N.mcap.zstd)
+
+# Inspect what's actually excluded/what compression a segment used:
+ros2 bag info ~/bags/<bag_name>   # "Files:" line shows the .mcap.zstd name
 
 # ── Bag Playback in RViz ───────────────────────────────────────────────────────
 # Play most recent bag (re-publishes all topics — RViz sees it as live robot):
@@ -98,6 +147,53 @@ ros2 service call /bag/play/stop std_srvs/srv/Trigger
 
 # Check bag manager status:
 ros2 topic echo /bag/status
+
+# ── Bag upload (Dropbox, auto-started) ─────────────────────────────────────────
+# bag_uploader.py runs in tmux window "Bag Upload": every 30s it uploads each
+# finished bag to <REMOTE>:<REMOTE_DIR>/<name> with rclone, verifies it, then
+# deletes the local copy. A mission bag only finishes when the recorder stops
+# (shutdown/power cut), so in practice it uploads on the NEXT boot. The
+# give-up timeout scales with bag size (UPLOAD_SECONDS_PER_MB).
+#
+# Destination comes from ~/bag_upload.conf (KEY=VALUE, comments start with '#'):
+#   REMOTE       rclone remote name (default: dropbox)
+#   REMOTE_DIR   path inside that remote (default: catabot_bags)
+#   DROPBOX_URL  reference only, not read by rclone — see below
+# Missing file or missing key falls back to those defaults. After editing the
+# conf file, restart the window to pick it up: tmux send-keys -t ros2:"Bag Upload" C-c
+#
+# CURRENT STATE (2026-07-13): the user supplied a Dropbox shared-folder link
+# for where bags should go (in ~/bag_upload.conf as DROPBOX_URL). REMOTE_DIR
+# is still the placeholder "catabot_bags" — the rclone remote isn't
+# authenticated yet, so the folder's real name can't be resolved (Dropbox's
+# share page is JS-rendered, nothing to scrape without logging in). Once the
+# one-time OAuth step below is done:
+#   1. ~/.local/bin/rclone lsd dropbox:          # find the folder the link points to
+#   2. Edit ~/bag_upload.conf, set REMOTE_DIR to that folder's actual path
+#   3. Sanity-check: ~/.local/bin/rclone touch dropbox:<REMOTE_DIR>/.write_test
+#                     ~/.local/bin/rclone deletefile dropbox:<REMOTE_DIR>/.write_test
+#   4. tmux send-keys -t ros2:"Bag Upload" C-c   # restart to pick up the new REMOTE_DIR
+# Caveat: this only works if the account doing the OAuth step OWNS the shared
+# folder. If someone else shared it TO that account, open the link in a
+# browser and use Dropbox's "Add to my Dropbox" first — a folder that's
+# merely shared-with (not added) won't show up in `rclone lsd`. A Dropbox
+# *file-request* link (as opposed to a shared-folder link) cannot be uploaded
+# to by rclone at all; if that's what shows up, ask for a normal shared folder.
+#
+# ONE-TIME SETUP (needs a browser on your laptop):
+# 1. From your laptop, SSH with a forwarded port:
+#      ssh -L 53682:localhost:53682 catabot-7@<pi-ip>
+# 2. In that SSH session run:
+#      ~/.local/bin/rclone config create dropbox dropbox
+# 3. It prints a http://127.0.0.1:53682/... link — open it in your laptop's
+#    browser, log into Dropbox, click Allow. Done; the uploader picks it up
+#    within 30s.
+#
+# Watch it work / check the remote:
+#   tmux attach -t ros2   (window "Bag Upload")
+#   ~/.local/bin/rclone lsd dropbox:               # list top-level folders
+#   ~/.local/bin/rclone lsd dropbox:catabot_bags   # (or whatever REMOTE_DIR is now)
+#   ~/.local/bin/rclone about dropbox:      # Dropbox space used/free
 
 # ── Bag Utilities ──────────────────────────────────────────────────────────────
 # List all bags:
