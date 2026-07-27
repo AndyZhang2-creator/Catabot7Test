@@ -182,8 +182,10 @@ python3 calibrate_stereo.py --cols 9 --rows 6 --square 0.022 --install
 
 This backs up the current `~/.ros/camera_info/*.yaml` into
 `~/.ros/camera_info/backup_<date>/`, then copies the new YAMLs into both
-`~/.ros/camera_info/` (where camera_info_manager loads them from) and
-`calibration/camera_info/` (the copy tracked in this repo).
+`~/.ros/camera_info/` and `calibration/camera_info/` (the copy tracked in
+this repo). `start_ros.sh` explicitly points each camera node at the tracked
+file, so that file is the runtime source of truth; the home-directory copy is
+kept for manual camera-node runs that use CameraInfoManager's default URL.
 
 ## 5. Restart the nodes that read camera_info
 

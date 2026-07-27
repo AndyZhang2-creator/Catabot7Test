@@ -1,6 +1,6 @@
 image_width: 800
 image_height: 600
-camera_name: narrow_stereo/right
+camera_name: imx219__base_axi_pcie_120000_rp1_i2c_88000_imx219_10_800x600
 camera_matrix:
   rows: 3
   cols: 3

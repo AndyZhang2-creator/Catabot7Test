@@ -16,7 +16,9 @@ camera_info_manager / this repo's other tools expect (image_width,
 image_height, camera_name, camera_matrix, distortion_model, distortion_
 coefficients, rectification_matrix, projection_matrix), reusing the same
 filenames and camera_name values already in calibration/camera_info/ so
-camera_info_manager keeps finding them.
+camera_info_manager keeps finding them. The fixed filename-to-side mapping
+below preserves the left/right association even though camera_name is the
+physical device key rather than the ROS frame ID.
 
 By default this only writes to calibration/camera_info_new/ — nothing on
 the live system is touched. Pass --install to back up and replace the real
@@ -53,6 +55,15 @@ DEFAULT_CAPTURES_DIR = SCRIPT_DIR / "captures"
 DEFAULT_OUT_DIR = SCRIPT_DIR / "camera_info_new"
 DEFAULT_CAMERA_INFO_DIR = SCRIPT_DIR / "camera_info"
 ROS_CAMERA_INFO_DIR = Path.home() / ".ros" / "camera_info"
+
+# camera_ros builds CameraInfoManager's camera name from the sensor model,
+# physical libcamera ID, and stream size. Keep the calibration filename and
+# camera_name equal to that key, while mapping each physical sensor to its ROS
+# side here for the stereo solver.
+CAMERA_INFO_SIDE_BY_FILENAME = {
+    "imx219__base_axi_pcie_120000_rp1_i2c_80000_imx219_10_800x600.yaml": "left",
+    "imx219__base_axi_pcie_120000_rp1_i2c_88000_imx219_10_800x600.yaml": "right",
+}
 
 # Same defaults as capture_calib_pairs.py: catabot-7's board is 9x6 INNER
 # corners, 22 mm squares. Override with --cols/--rows/--square if this run
@@ -328,10 +339,16 @@ def read_existing_camera_info_meta(camera_info_dir):
             print(f'  WARNING: could not parse {f}: {e}')
             continue
         name = (doc or {}).get('camera_name', '')
-        if 'left' in name.lower():
-            meta['left'] = (f.name, name)
-        elif 'right' in name.lower():
-            meta['right'] = (f.name, name)
+        side = CAMERA_INFO_SIDE_BY_FILENAME.get(f.name)
+        if side is None:
+            # Retain compatibility with custom calibration directories whose
+            # camera_name still contains an explicit left/right side.
+            if 'left' in name.lower():
+                side = 'left'
+            elif 'right' in name.lower():
+                side = 'right'
+        if side is not None:
+            meta[side] = (f.name, name)
     return meta
 
 

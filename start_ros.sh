@@ -17,13 +17,13 @@ sleep 1
 tmux new-session -d -s $SESSION -n "Left Camera" bash
 
 # Left camera (auto-restart on crash, waits for device, pauses when /tmp/cameras_paused exists)
-tmux send-keys -t $SESSION:"Left Camera" "export FASTRTPS_DEFAULT_PROFILES_FILE=/home/catabot-7/fastdds_udp.xml && source /opt/ros/jazzy/setup.bash && source camera_ws/install/setup.bash && while true; do while [ -f /tmp/cameras_paused ]; do sleep 1; done; while [ ! -e /dev/video29 ]; do echo '[left camera] waiting for device...'; sleep 2; done; ros2 run camera_ros camera_node --ros-args --param camera:=1 --param format:=RGB888 --param width:=800 --param height:=600 --param orientation:=0 --param output_rotation:=0 -r __ns:=/left --param frame_id:=narrow_stereo/left; echo '[left camera] restarting in 5s...'; sleep 5; done" Enter
+tmux send-keys -t $SESSION:"Left Camera" "export FASTRTPS_DEFAULT_PROFILES_FILE=/home/catabot-7/fastdds_udp.xml && source /opt/ros/jazzy/setup.bash && source camera_ws/install/setup.bash && while true; do while [ -f /tmp/cameras_paused ]; do sleep 1; done; while [ ! -e /dev/video29 ]; do echo '[left camera] waiting for device...'; sleep 2; done; ros2 run camera_ros camera_node --ros-args --param camera:=/base/axi/pcie@120000/rp1/i2c@80000/imx219@10 --param camera_info_url:=file:///home/catabot-7/calibration/camera_info/imx219__base_axi_pcie_120000_rp1_i2c_80000_imx219_10_800x600.yaml --param format:=RGB888 --param width:=800 --param height:=600 --param orientation:=0 --param output_rotation:=0 -r __ns:=/left --param frame_id:=narrow_stereo/left; echo '[left camera] restarting in 5s...'; sleep 5; done" Enter
 
 sleep 2
 
 # Right camera (auto-restart on crash, waits for device before retrying)
 tmux new-window -t $SESSION -n "Right Camera" bash
-tmux send-keys -t $SESSION:"Right Camera" "export FASTRTPS_DEFAULT_PROFILES_FILE=/home/catabot-7/fastdds_udp.xml && source /opt/ros/jazzy/setup.bash && source camera_ws/install/setup.bash && while true; do while [ -f /tmp/cameras_paused ]; do sleep 1; done; while [ ! -e /dev/video20 ]; do echo '[right camera] waiting for device...'; sleep 2; done; ros2 run camera_ros camera_node --ros-args --param camera:=0 --param format:=RGB888 --param width:=800 --param height:=600 -r __ns:=/right --param frame_id:=narrow_stereo/right; echo '[right camera] restarting in 5s...'; sleep 5; done" Enter
+tmux send-keys -t $SESSION:"Right Camera" "export FASTRTPS_DEFAULT_PROFILES_FILE=/home/catabot-7/fastdds_udp.xml && source /opt/ros/jazzy/setup.bash && source camera_ws/install/setup.bash && while true; do while [ -f /tmp/cameras_paused ]; do sleep 1; done; while [ ! -e /dev/video20 ]; do echo '[right camera] waiting for device...'; sleep 2; done; ros2 run camera_ros camera_node --ros-args --param camera:=/base/axi/pcie@120000/rp1/i2c@88000/imx219@10 --param camera_info_url:=file:///home/catabot-7/calibration/camera_info/imx219__base_axi_pcie_120000_rp1_i2c_88000_imx219_10_800x600.yaml --param format:=RGB888 --param width:=800 --param height:=600 -r __ns:=/right --param frame_id:=narrow_stereo/right; echo '[right camera] restarting in 5s...'; sleep 5; done" Enter
 
 sleep 8
 
