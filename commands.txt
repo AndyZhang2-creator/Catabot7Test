@@ -20,10 +20,10 @@ tmux attach -t ros2
 
 # ── Camera Nodes ───────────────────────────────────────────────────────────────
 # Left camera (device /dev/video29):
-ros2 run camera_ros camera_node --ros-args --param camera:=1 --param format:=RGB888 -r __ns:=/left --param frame_id:=narrow_stereo/left
+ros2 run camera_ros camera_node --ros-args --param camera:=/base/axi/pcie@120000/rp1/i2c@80000/imx219@10 --param camera_info_url:=file:///home/catabot-7/calibration/camera_info/imx219__base_axi_pcie_120000_rp1_i2c_80000_imx219_10_800x600.yaml --param format:=RGB888 -r __ns:=/left --param frame_id:=narrow_stereo/left
 
 # Right camera (device /dev/video20):
-ros2 run camera_ros camera_node --ros-args --param camera:=0 --param format:=RGB888 -r __ns:=/right --param frame_id:=narrow_stereo/right
+ros2 run camera_ros camera_node --ros-args --param camera:=/base/axi/pcie@120000/rp1/i2c@88000/imx219@10 --param camera_info_url:=file:///home/catabot-7/calibration/camera_info/imx219__base_axi_pcie_120000_rp1_i2c_88000_imx219_10_800x600.yaml --param format:=RGB888 -r __ns:=/right --param frame_id:=narrow_stereo/right
 
 # ── Stereo Processing ──────────────────────────────────────────────────────────
 ros2 run stereo_image_proc disparity_node --ros-args \

@@ -96,9 +96,10 @@ The two cameras use the C++ `camera_ros` driver in
 
 The boot settings are:
 
-- Left camera: libcamera ID 1, namespace `/left`, 800x600 RGB888, rotated
-  180 degrees.
-- Right camera: libcamera ID 0, namespace `/right`, 800x600 RGB888.
+- Left camera: physical libcamera ID ending in `i2c@80000/imx219@10`,
+  namespace `/left`, 800x600 RGB888.
+- Right camera: physical libcamera ID ending in `i2c@88000/imx219@10`,
+  namespace `/right`, 800x600 RGB888.
 - Left frame ID: `narrow_stereo/left`.
 - Right frame ID: `narrow_stereo/right`.
 
@@ -107,6 +108,16 @@ Each driver publishes:
 - `/<side>/camera/image_raw`
 - `/<side>/camera/image_raw/compressed`
 - `/<side>/camera/camera_info`
+
+`start_ros.sh` passes both the physical libcamera ID and an explicit
+`camera_info_url` under `calibration/camera_info`. This binds each namespace
+to the correct sensor and makes the tracked YAML the runtime source of truth,
+instead of depending on camera enumeration order or a potentially stale copy
+under `~/.ros/camera_info`.
+
+The YAML `camera_name` is CameraInfoManager's physical device key and matches
+the filename stem. It is not a ROS topic or TF frame: published messages keep
+`header.frame_id` set to `narrow_stereo/left` or `narrow_stereo/right`.
 
 The local `CameraNode.cpp` has two important changes from the upstream
 driver.
@@ -434,7 +445,9 @@ pairs and runs:
 Without `--install`, it writes candidate YAML files to
 `calibration/camera_info_new`. With `--install`, it backs up the current ROS
 calibration and copies the new files into both `~/.ros/camera_info` and the
-tracked `calibration/camera_info` directory.
+tracked `calibration/camera_info` directory. The tracked copy is the source
+used by `start_ros.sh`; the home-directory copy supports manual runs that use
+CameraInfoManager's default URL.
 
 `calibration/RECALIBRATION.md` contains the complete capture, solve, install,
 restart, and verification procedure.
@@ -563,4 +576,3 @@ For someone learning the code, this order follows the live data:
 10. `ros-gpio-control/rc_electromagnet_node.py`
 11. `bag_manager.py` and `bag_uploader.py`
 12. `calibration/RECALIBRATION.md`
-
